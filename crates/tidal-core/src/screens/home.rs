@@ -3,7 +3,7 @@ use crate::anim::Smooth;
 use crate::draw::DrawList;
 use crate::geom::Rect;
 use crate::input::Key;
-use crate::model::{Card, Shelf};
+use crate::model::{Card, CollectionPreview, Shelf};
 use crate::screens::sidebar::COLLAPSED_W;
 use crate::text::fit_text;
 use crate::{ui, Cx, H, W};
@@ -83,10 +83,14 @@ impl HomeScreen {
                 s.col = (s.col + 1).min(s.cards.len() - 1);
             }
             Key::Ok => {
-                let s = &self.shelves[row];
-                return match &s.cards[s.col].play {
+                let shelf = &self.shelves[row];
+                let card = &shelf.cards[shelf.col];
+                if let Some(p) = CollectionPreview::from_card(card) {
+                    return Action::OpenCollection(p);
+                }
+                return match &card.play {
                     Some(t) => Action::Play(t.clone()),
-                    None => Action::Toast("Albums, playlists and mixes open in a later milestone".into()),
+                    None => Action::Toast("Artist pages open in a later milestone".into()),
                 };
             }
             Key::Back => return Action::FocusSidebar,
@@ -190,7 +194,14 @@ mod tests {
         Shelf {
             title: "s".into(),
             cards: (0..n)
-                .map(|i| Card { title: format!("c{i}"), subtitle: "".into(), art_seed: i as u64, art: None, play: Some(track.clone()) })
+                .map(|i| Card {
+                    title: format!("c{i}"),
+                    subtitle: "".into(),
+                    art_seed: i as u64,
+                    art: None,
+                    play: Some(track.clone()),
+                    open: None,
+                })
                 .collect(),
         }
     }

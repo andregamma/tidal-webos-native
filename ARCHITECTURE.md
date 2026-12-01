@@ -9,7 +9,7 @@
             │          renderer.render(&DrawList)  ─► GLES2 ─► swap     │              │
             └───────────────┬───────────────────────────────────────────┼──────────────┘
                             │                                           │ mpsc
-                  tidal-core │  App ─ Sidebar/Home/Liked/Player/Login    │ Cmd ▲ ▼ Evt
+                  tidal-core │  App ─ Home/Liked/Collection/Player       │ Cmd ▲ ▼ Evt
                   (no GL,   │  Focus · Smooth anims · DrawList          │
                    no I/O)  └───────────────────────────────────────────┼──────────────┐
                                                                          │ tidal-api    │
@@ -35,7 +35,7 @@ Why: trivial to reason about, allocation-light, easy to test headlessly
 
 ## 3. Focus & motion (the part that makes it feel smooth)
 * Three focus zones: **Sidebar**, **Content** and the **mini bar**. Screens return an `Action`
-  (`FocusSidebar`, `FocusBar`, `Play(track)`, `Back`) instead of mutating the app.
+  (`FocusSidebar`, `FocusBar`, `Play(track)`, `OpenCollection`, `Back`) instead of mutating the app.
 * Every moving value is a `Smooth` (exponential smoothing, frame-rate
   independent): scroll offsets, per-card focus (ring + 5% scale), sidebar
   expansion, highlight bar, lyric scroll, route fade.
@@ -56,6 +56,21 @@ their normal meaning everywhere else. Up/Back leaves the bar; Left/Right pick pl
 A finished or failed stream is flagged (`PlayerScreen::is_dead`): play then reloads it with a new `Cmd::Play`,
 because a `Resume` would reach no stream. Selecting the track that is already playing only shows the player.
 
+### Collection pages
+An album, a playlist and a mix share `screens/collection.rs`: the same header and track rows, with
+`Route::Collection` and one `Cmd::LoadCollection(CollectionRef)` — the ref says which backend path to
+take (`Album(u64)`, `Playlist(uuid)`, `Mix(id)`). The list itself (selection, smooth scroll, focus
+highlight, row layout, culling, bottom inset) is `widgets/tracklist.rs`, shared with Liked songs; the
+screens differ only in their header, their empty state and what Back does. The page opens
+**immediately** with the header from the card (a `CollectionPreview`) and a skeleton list;
+`Evt::Collection` fills the tracks and only overwrites a header field the service actually sent
+(`set_collection`). That merge is what makes a mix work at all: `tidlers` 0.5.0 has `get_mix_tracks`
+and no metadata call, so the card's title, subtitle and image are the page's header for good. Back
+pops to the page that opened the collection (`collection_from`), while Left still goes to the
+sidebar; playing a row sends `Cmd::Play` and sets `return_to = Collection`, so Back from the player
+comes back here. The backend pages at 100 tracks (the API's limit) and stops at 500, saying so in
+the meta line; a page that fails after some tracks arrived keeps them and logs the error.
+
 ## 4. Rendering
 * Logical canvas is 1920×1080; `Renderer::set_drawable_size` scales it
   (letterboxed). Rendering at 3840×2160 only changes the framebuffer and glyph
@@ -72,10 +87,10 @@ texture cache trimmed to 32 entries to keep the extra memory bounded.
   frame, 6 vertices per quad instead of indices/instancing.
 
 ## 5. Service seam
-Protocol (M1): `Cmd::{Boot, StartLogin, StartLoginFallback, CancelLogin, Logout, LoadHome, LoadLiked,
-LoadLyrics, LoadAccount, SetLocale}`,
+Protocol (M1, plus collections): `Cmd::{Boot, StartLogin, StartLoginFallback, CancelLogin, Logout,
+LoadHome, LoadLiked, LoadCollection, LoadLyrics, LoadAccount, SetLocale, SetQuality, Play}`,
 `Evt::{LoginRequired, PkceLogin, FallbackOffered, LoginCancelled, LoginCode, LoggedIn{max_quality},
-LoginFailed, Home, Liked, Account, Lyrics, Error}`.
+LoginFailed, Home, Liked, Collection, CollectionFailed, Account, Lyrics, Error}`.
 `tidal-api::tidlers_backend` adapts the `tidlers` crate (async, own tokio runtime) to this protocol.
 
 `services.rs` defines `Cmd` (UI → backend) and `Evt` (backend → UI). The UI

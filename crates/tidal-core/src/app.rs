@@ -5,9 +5,10 @@ use crate::i18n;
 use crate::images::Images;
 use crate::input::Key;
 use crate::quality::Quality;
+use crate::model::CollectionPreview;
 use crate::screens::{
-    home::HomeScreen, liked::LikedScreen, login::LoginScreen, player::PlayerScreen,
-    settings::SettingsScreen,
+    collection::CollectionScreen, home::HomeScreen, liked::LikedScreen, login::LoginScreen,
+    player::PlayerScreen, settings::SettingsScreen,
     sidebar::{Sidebar, NOW_PLAYING, SETTINGS}, Action,
 };
 use crate::services::{AppSide, Cmd, Evt};
@@ -21,6 +22,8 @@ pub enum Route {
     Login,
     Home,
     Liked,
+    /// An album, a playlist or a mix, opened from a card.
+    Collection,
     Player,
     Settings,
 }
@@ -33,6 +36,17 @@ enum Focus {
     Bar,
 }
 
+/// The "close the app?" question Back opens on the sidebar.
+///
+/// webOS's own exit popup belongs to the platform and cannot be asked for: for a web app it is
+/// `webOS.platformBack()`, and for a native one it is what the TV does when the app does *not* claim
+/// the remote's Back key (`SDL_WEBOS_ACCESS_POLICY_KEYS_BACK`, see `tidal-sdl`). This app claims the
+/// key, so it draws the same question itself.
+struct ExitDialog {
+    /// Which answer has the focus: `false` = stay (the safe default), `true` = close.
+    quit_focused: bool,
+}
+
 /// Where the app begins (handy for the simulator / screenshots).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Start {
@@ -40,6 +54,8 @@ pub enum Start {
     Home,
     Liked,
     Settings,
+    /// The empty collection layout (for `--screen=collection`).
+    Collection,
 }
 
 pub struct App {
@@ -52,6 +68,10 @@ pub struct App {
     login: LoginScreen,
     home: HomeScreen,
     liked: LikedScreen,
+    /// Album, playlist and mix pages (one screen; the backend differs).
+    collection: CollectionScreen,
+    /// Where Back from a collection returns to.
+    collection_from: Route,
     player: PlayerScreen,
     settings: SettingsScreen,
     minibar: MiniBar,
@@ -68,6 +88,8 @@ pub struct App {
     quality: Quality,
     /// Back presses before this time are ignored (key repeat / duplicate events).
     back_guard: f32,
+    /// Set while Back on the sidebar is asking whether to close the app (see [`ExitDialog`]).
+    exit_dialog: Option<ExitDialog>,
 }
 
 impl App {
@@ -81,6 +103,8 @@ impl App {
             login: LoginScreen::default(),
             home: HomeScreen::default(),
             liked: LikedScreen::default(),
+            collection: CollectionScreen::default(),
+            collection_from: Route::Home,
             player: PlayerScreen::new(),
             settings: SettingsScreen::default(),
             minibar: MiniBar::new(),
@@ -92,6 +116,7 @@ impl App {
             quit: false,
             quality: Quality::default(),
             back_guard: 0.0,
+            exit_dialog: None,
         };
         app.settings.set_quality(app.quality);
         match start {
@@ -102,6 +127,17 @@ impl App {
             Start::Home => app.enter_main(Route::Home),
             Start::Liked => app.enter_main(Route::Liked),
             Start::Settings => app.enter_main(Route::Settings),
+            Start::Collection => {
+                app.collection.open(CollectionPreview {
+                    r: crate::model::CollectionRef::Album(0),
+                    title: "Album".into(),
+                    subtitle: String::new(),
+                    art: None,
+                    art_seed: 0,
+                });
+                app.goto(Route::Collection);
+                app.focus = Focus::Content;
+            }
         }
         app
     }
@@ -171,6 +207,15 @@ impl App {
         self.minibar.is_shown()
     }
 
+    /// The page Back in the player returns to. Never the player itself or login: a stale value
+    /// would make Back go nowhere (or ask for a sign-in), so it falls back to Home.
+    fn back_target(&self) -> Route {
+        match self.return_to {
+            Route::Player | Route::Login => Route::Home,
+            r => r,
+        }
+    }
+
     fn has_track(&self) -> bool {
         self.player.track_id().is_some()
     }
@@ -215,6 +260,27 @@ impl App {
 
     fn send(&self, c: Cmd) {
         let _ = self.svc.tx.send(c);
+    }
+
+    /// Back on the sidebar asks instead of closing: the sidebar is one press away from a page and
+    /// the remote's Back sits under the thumb.
+    fn open_exit_dialog(&mut self) {
+        self.exit_dialog = Some(ExitDialog { quit_focused: false });
+    }
+
+    /// Keys while the question is open: Left/Right pick an answer, OK takes it, Back stays.
+    fn on_exit_dialog(&mut self, k: Key) {
+        let Some(d) = self.exit_dialog.as_mut() else { return };
+        match k {
+            Key::Left | Key::Right | Key::Up | Key::Down => d.quit_focused = !d.quit_focused,
+            Key::Ok => {
+                let quit = d.quit_focused;
+                self.exit_dialog = None;
+                self.quit = quit;
+            }
+            Key::Back => self.exit_dialog = None,
+            _ => {}
+        }
     }
 
     fn enter_main(&mut self, route: Route) {
@@ -270,6 +336,8 @@ impl App {
                 }
                 Evt::Home(shelves) => self.home.set_shelves(shelves),
                 Evt::Liked(tracks) => self.liked.set_tracks(tracks),
+                Evt::Collection(c) => self.collection.set_collection(c),
+                Evt::CollectionFailed(m) => self.collection.set_failed(m),
                 Evt::Account(account) => self.settings.set_account(account),
                 Evt::Lyrics { track_id, lines, synced } => self.player.set_lyrics(track_id, lines, synced),
                 Evt::StreamInfo(i) => self.player.set_stream_info(i),
@@ -292,8 +360,15 @@ impl App {
             }
             self.back_guard = self.time + 0.35;
         }
+        // The exit question owns every key while it is open.
+        if self.exit_dialog.is_some() {
+            self.on_exit_dialog(k);
+            return;
+        }
         // Play/pause works on every page that shows the bar (the player screen handles it itself).
-        if k == Key::PlayPause && matches!(self.route, Route::Home | Route::Liked | Route::Settings) {
+        if k == Key::PlayPause
+            && matches!(self.route, Route::Home | Route::Liked | Route::Settings | Route::Collection)
+        {
             self.toggle_playback();
             return;
         }
@@ -313,8 +388,10 @@ impl App {
                 }
                 match self.player.on_key(k) {
                     // Leaving the player never stops the music: the mini bar takes over.
+                    // Back never quits from here, whatever the platform sent (on the TV the
+                    // remote's Back arrives as a close request, see `tidal-sdl/src/main.rs`).
                     Action::Back => {
-                        let r = self.return_to;
+                        let r = self.back_target();
                         self.goto(r);
                         self.focus = Focus::Content;
                     }
@@ -330,7 +407,7 @@ impl App {
                     _ => {}
                 }
             }
-            Route::Home | Route::Liked | Route::Settings => match self.focus {
+            Route::Home | Route::Liked | Route::Settings | Route::Collection => match self.focus {
                 Focus::Sidebar => match k {
                     Key::Up => self.sidebar.move_sel(-1),
                     Key::Down => self.sidebar.move_sel(1),
@@ -346,23 +423,39 @@ impl App {
                         }
                         self.focus = Focus::Content;
                     }
-                    Key::Back => self.quit = true,
+                    Key::Back => self.open_exit_dialog(),
                     _ => {}
                 },
                 Focus::Content => {
                     let action = match self.route {
                         Route::Home => self.home.on_key(k),
                         Route::Settings => self.settings.on_key(k),
+                        Route::Collection => self.collection.on_key(k),
                         _ => self.liked.on_key(k),
                     };
                     match action {
                         Action::None
-                        | Action::Back
                         | Action::RetryLogin
                         | Action::UseFallback
                         | Action::CancelLogin
                         | Action::Continue
                         | Action::Transport(_) => {}
+                        // Only a collection page returns this: it is a page stacked on another one,
+                        // so Back pops it instead of opening the sidebar.
+                        Action::Back => {
+                            if self.route == Route::Collection {
+                                let r = self.collection_from;
+                                self.goto(r);
+                            }
+                        }
+                        Action::OpenCollection(p) => {
+                            let r = p.r.clone();
+                            self.collection_from = self.route;
+                            self.collection.open(p);
+                            self.send(Cmd::LoadCollection(r));
+                            self.goto(Route::Collection);
+                            self.focus = Focus::Content;
+                        }
                         Action::Toast(m) => self.toast = Some((m, 3.0)),
                         Action::SetLocale(code) => self.change_locale(code),
                         Action::SetQuality(q) => self.change_quality(q),
@@ -417,12 +510,14 @@ impl App {
         match self.route {
             Route::Home => self.home.update(dt),
             Route::Liked => self.liked.update(dt),
+            Route::Collection => self.collection.update(dt),
             Route::Settings => self.settings.update(dt),
             Route::Player | Route::Login => {}
         }
         let inset = if self.has_track() { minibar::RESERVED } else { 0.0 };
         self.home.set_bottom_inset(inset);
         self.liked.set_bottom_inset(inset);
+        self.collection.set_bottom_inset(inset);
         self.settings.set_bottom_inset(inset);
         self.minibar.update(dt, self.bar_available());
         if self.focus == Focus::Bar && !self.bar_available() {
@@ -432,6 +527,7 @@ impl App {
         if self.route == Route::Player {
             self.home.update(dt);
             self.liked.update(dt);
+            self.collection.update(dt);
         }
         if let Some((_, t)) = &mut self.toast {
             *t -= dt;
@@ -450,6 +546,7 @@ impl App {
             Route::Login => self.login.view(out, &cx),
             Route::Home => self.home.view(out, &cx, content_focused),
             Route::Liked => self.liked.view(out, &cx, content_focused),
+            Route::Collection => self.collection.view(out, &cx, content_focused),
             Route::Player => self.player.view(out, &cx),
             Route::Settings => self.settings.view(out, &cx, content_focused),
         }
@@ -460,11 +557,13 @@ impl App {
             self.minibar.view(out, &cx, &np, self.focus == Focus::Bar);
         }
 
-        if matches!(self.route, Route::Home | Route::Liked | Route::Settings) {
+        if matches!(self.route, Route::Home | Route::Liked | Route::Settings | Route::Collection) {
             let current = match self.route {
                 Route::Home => 0,
                 Route::Liked => 1,
-                _ => SETTINGS,
+                Route::Settings => SETTINGS,
+                // A collection is not a sidebar entry: the rail shows with nothing selected.
+                _ => usize::MAX,
             };
             self.sidebar.view(out, &cx, current);
         }
@@ -476,6 +575,34 @@ impl App {
             let r = Rect::new((W - w) / 2.0, H - 140.0 - lift, w, 64.0);
             out.rect(r, Color::BLACK.with_alpha(0.85), 20.0);
             ui::text_centered(out, m, r, 28.0, self.theme.text, &s);
+        }
+
+        // Above everything else: it is the only thing that can be acted on while it is open.
+        self.exit_dialog_view(out, &cx);
+    }
+
+    fn exit_dialog_view(&self, out: &mut DrawList, cx: &Cx) {
+        let Some(d) = &self.exit_dialog else { return };
+        let t = cx.theme;
+        let (w, h) = (820.0, 360.0);
+        let box_ = Rect::new((W - w) / 2.0, (H - h) / 2.0, w, h);
+        out.rect(Rect::new(0.0, 0.0, W, H), Color::BLACK.with_alpha(0.6), 0.0);
+        out.rect(box_, t.surface, 28.0);
+        let title = Rect::new(box_.x, box_.y + 64.0, w, 48.0);
+        ui::text_centered(out, cx.m, title, 38.0, t.text, "Fechar o aplicativo?");
+        let hint = Rect::new(box_.x, box_.y + 132.0, w, 36.0);
+        ui::text_centered(out, cx.m, hint, 24.0, t.text_dim, "Voltar mantém o app aberto.");
+
+        let (bw, bh, gap) = (300.0, 76.0, 40.0);
+        let x0 = box_.x + (w - (bw * 2.0 + gap)) / 2.0;
+        let y = box_.bottom() - 56.0 - bh;
+        for (i, label) in ["Cancelar", "Sair"].iter().enumerate() {
+            let r = Rect::new(x0 + i as f32 * (bw + gap), y, bw, bh);
+            let focused = d.quit_focused == (i == 1);
+            let bg = if focused { t.accent } else { t.surface_focus };
+            let fg = if focused { t.bg } else { t.text };
+            out.rect(r, bg, bh / 2.0);
+            ui::text_centered(out, cx.m, r, 28.0, fg, label);
         }
     }
 }
@@ -489,7 +616,7 @@ fn is_hi_res(quality: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::{Card, Shelf, Track};
+    use crate::model::{Card, Collection, CollectionRef, Shelf, Track};
     use crate::draw::Cmd as Draw;
     use crate::services::{channel_pair, channels, PlayerCmd, PlayerSide, BackendSide};
     use crate::text::MonoMetrics;
@@ -501,7 +628,7 @@ mod tests {
         let track = Track { id: 7, title: "T".into(), artist: "A".into(), album: "B".into(), duration: 60.0, art: None };
         let shelf = Shelf {
             title: "S".into(),
-            cards: vec![Card { title: "c".into(), subtitle: "s".into(), art_seed: 1, art: None, play: Some(track) }],
+            cards: vec![Card { title: "c".into(), subtitle: "s".into(), art_seed: 1, art: None, play: Some(track), open: None }],
         };
         backend.tx.send(Evt::Home(vec![shelf])).unwrap();
 
@@ -534,7 +661,7 @@ mod tests {
             title: "S".into(),
             cards: ids
                 .iter()
-                .map(|&i| Card { title: "c".into(), subtitle: "s".into(), art_seed: i, art: None, play: Some(track(i)) })
+                .map(|&i| Card { title: "c".into(), subtitle: "s".into(), art_seed: i, art: None, play: Some(track(i)), open: None })
                 .collect(),
         }
     }
@@ -579,6 +706,47 @@ mod tests {
         assert_eq!(app.route(), Route::Home);
         assert!(!player_cmds(&player).iter().any(|c| matches!(c, PlayerCmd::Stop)), "Back must not stop playback");
         assert!(app.player.now_playing().unwrap().playing);
+    }
+
+    #[test]
+    fn back_in_the_player_only_leaves_the_player() {
+        let (mut app, _be, _p) = home_app(&[1]);
+        press(&mut app, Key::Ok);
+        assert_eq!(app.route(), Route::Player);
+
+        press(&mut app, Key::Back);
+        assert_eq!(app.route(), Route::Home);
+        assert!(!app.should_quit(), "Back in the player must not ask the app to quit");
+        let mut list = DrawList::new();
+        app.view(&mut list, &MonoMetrics, &crate::images::NoImages);
+        assert!(!list.cmds.is_empty(), "the page underneath is drawn");
+    }
+
+    /// The TV delivers the remote's Back both as the raw scancode and as a platform close
+    /// request: two Backs in one frame must still leave the player exactly once.
+    #[test]
+    fn duplicate_back_presses_in_one_frame_leave_the_player_once() {
+        let (mut app, _be, player) = home_app(&[1]);
+        press(&mut app, Key::Ok);
+        settle(&mut app);
+        app.update(1.0 / 60.0, &[Key::Back, Key::Back]);
+        assert_eq!(app.route(), Route::Home);
+        assert!(!app.should_quit());
+        assert!(player_cmds(&player).is_empty(), "a second Back must not reach the player");
+        assert!(app.player.now_playing().unwrap().playing);
+    }
+
+    #[test]
+    fn back_in_the_player_returns_to_the_page_it_was_opened_from() {
+        let c = channels();
+        let mut app = App::new(c.app, Theme::default(), Start::Liked);
+        c.backend.tx.send(Evt::Liked(vec![track(1)])).unwrap();
+        app.update(1.0 / 60.0, &[]);
+        press(&mut app, Key::Ok);
+        assert_eq!(app.route(), Route::Player);
+        press(&mut app, Key::Back);
+        assert_eq!(app.route(), Route::Liked);
+        assert!(!app.should_quit());
     }
 
     #[test]
@@ -732,6 +900,131 @@ mod tests {
         assert!(be.rx.try_iter().any(|c| matches!(c, Cmd::Play { track_id: 1, .. })), "reloads instead of a dead Resume");
         assert!(player_cmds(&player).is_empty());
         assert!(app.player.now_playing().unwrap().playing);
+    }
+
+    #[test]
+    fn back_on_the_sidebar_asks_before_closing_the_app() {
+        let (mut app, _be, _p) = home_app(&[1]);
+        press(&mut app, Key::Left); // first card: Left opens the sidebar
+        assert_eq!(app.focus, Focus::Sidebar);
+
+        press(&mut app, Key::Back);
+        assert!(!app.should_quit(), "the first Back only asks");
+        assert!(texts(&app).iter().any(|s| s.contains("Fechar o aplicativo?")));
+
+        // Back on the question keeps the app open, still on the sidebar.
+        press(&mut app, Key::Back);
+        assert!(!app.should_quit());
+        assert!(!texts(&app).iter().any(|s| s.contains("Fechar o aplicativo?")));
+        assert_eq!(app.focus, Focus::Sidebar);
+    }
+
+    #[test]
+    fn the_exit_question_closes_the_app_only_when_answered_yes() {
+        let (mut app, _be, _p) = home_app(&[1]);
+        press(&mut app, Key::Left);
+        press(&mut app, Key::Back);
+        press(&mut app, Key::Right); // "Sair"
+        press(&mut app, Key::Ok);
+        assert!(app.should_quit());
+    }
+
+    #[test]
+    fn ok_on_the_cancel_answer_stays_in_the_app() {
+        let (mut app, _be, _p) = home_app(&[1]);
+        press(&mut app, Key::Left);
+        press(&mut app, Key::Back);
+        press(&mut app, Key::Ok); // "Cancelar" is the default
+        assert!(!app.should_quit());
+        assert!(!texts(&app).iter().any(|s| s.contains("Fechar o aplicativo?")));
+    }
+
+    // ---- collections: albums, playlists and mixes ---------------------------------------
+
+    fn album_card(id: u64) -> Card {
+        Card {
+            title: "Alb".into(),
+            subtitle: "Band".into(),
+            art_seed: id,
+            art: None,
+            play: None,
+            open: Some(CollectionRef::Album(id)),
+        }
+    }
+
+    fn collection_app() -> (App, BackendSide) {
+        let (app_side, backend) = channel_pair();
+        let mut app = App::new(app_side, Theme::default(), Start::Home);
+        backend
+            .tx
+            .send(Evt::Home(vec![Shelf { title: "S".into(), cards: vec![album_card(9)] }]))
+            .unwrap();
+        app.update(1.0 / 60.0, &[]);
+        (app, backend)
+    }
+
+    fn album_page(n: u64) -> Collection {
+        Collection {
+            title: "Alb".into(),
+            subtitle: "Band".into(),
+            art: None,
+            meta: format!("{n} tracks"),
+            tracks: (0..n).map(|i| track(i + 1)).collect(),
+        }
+    }
+
+    #[test]
+    fn ok_on_an_album_card_opens_its_page_and_asks_the_backend_for_it() {
+        let (mut app, be) = collection_app();
+        press(&mut app, Key::Ok);
+        assert_eq!(app.route(), Route::Collection);
+        assert!(be
+            .rx
+            .try_iter()
+            .any(|c| matches!(c, Cmd::LoadCollection(CollectionRef::Album(9)))));
+    }
+
+    #[test]
+    fn a_collection_page_lists_plays_and_goes_back() {
+        let (mut app, be) = collection_app();
+        press(&mut app, Key::Ok);
+        be.tx.send(Evt::Collection(album_page(2))).unwrap();
+        settle(&mut app);
+        assert!(texts(&app).contains(&"Title1".to_string()), "tracks are drawn");
+
+        press(&mut app, Key::Ok);
+        assert_eq!(app.route(), Route::Player);
+        assert!(be.rx.try_iter().any(|c| matches!(c, Cmd::Play { track_id: 1, .. })));
+
+        // Back from the player returns to the page it was played from, then to its opener.
+        press(&mut app, Key::Back);
+        assert_eq!(app.route(), Route::Collection);
+        press(&mut app, Key::Back);
+        assert_eq!(app.route(), Route::Home);
+    }
+
+    #[test]
+    fn a_failed_collection_shows_the_message_and_still_goes_back() {
+        let (mut app, be) = collection_app();
+        press(&mut app, Key::Ok);
+        be.tx.send(Evt::CollectionFailed("Could not open this collection".into())).unwrap();
+        settle(&mut app);
+        assert!(texts(&app).iter().any(|s| s.contains("Could not open this collection")));
+        press(&mut app, Key::Back);
+        assert_eq!(app.route(), Route::Home);
+    }
+
+    #[test]
+    fn down_past_the_last_track_of_a_collection_reaches_the_mini_bar() {
+        let (mut app, be) = collection_app();
+        press(&mut app, Key::Ok);
+        be.tx.send(Evt::Collection(album_page(1))).unwrap();
+        settle(&mut app);
+        press(&mut app, Key::Ok); // play the only track
+        press(&mut app, Key::Back);
+        assert_eq!(app.route(), Route::Collection);
+        press(&mut app, Key::Down);
+        assert_eq!(app.focus, Focus::Bar);
     }
 
     // ---- audio quality ----------------------------------------------------------------

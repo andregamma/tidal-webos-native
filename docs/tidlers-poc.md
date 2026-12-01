@@ -19,12 +19,15 @@ Code: `crates/tidal-api/src/tidlers_backend/` (`mod.rs` adapter, `map.rs` pure m
 | `StartLoginFallback` | `get_oauth_link()` → `Evt::LoginCode` (QR) → `wait_for_oauth(...)`. Library timeout → new code automatically (max 6). |
 | `CancelLogin` | Taken inside the PKCE wait: stops polling the relay without waiting for the timeout. |
 | `LoadLiked` | `get_collection_track_favorites(300, 0)` → `Track` (artists joined, version appended). **First page only.** |
-| `LoadHome` | `get_home_feed(40)` → horizontal lists → shelves. |
+| `LoadHome` | `get_home_feed(40)` → horizontal lists → shelves. Album/playlist/mix cards carry a `CollectionRef`; artists still only toast. |
+| `LoadCollection` | Album: `get_album` (header, not fatal) + `get_album_items`. Playlist: `get_playlist` + `get_playlist_items(INDEX, ASC)`. Mix: **only** `get_mix_tracks` (no metadata call exists). Pages of 100, capped at 500; a page failing after some tracks keeps them and says so in the meta line. |
 | `LoadLyrics` | `get_track_lyrics` → LRC parser. Timestamps ⇒ synced; otherwise "unsynced" mode (static text, Up/Down scroll). No lyrics / error ⇒ empty list. |
 | `Logout` | Delete session file. |
 
 Core changes this required: `Card.play` is now `Option<Track>` (+ `art_url`), `Evt::Lyrics`
-gained `synced`, `Action::Toast`, and the player has an unsynced lyrics mode.
+gained `synced`, `Action::Toast`, and the player has an unsynced lyrics mode. Collections added
+`Card.open: Option<CollectionRef>`, `Cmd::LoadCollection`, `Evt::{Collection, CollectionFailed}` and
+the single `Collection` screen (album/playlist/mix).
 
 ## Findings from reading the crate (0.5.0)
 1. **It embeds default client credentials** (base64-obfuscated in `auth/credentials.rs`), and two different
@@ -40,8 +43,8 @@ gained `synced`, `Action::Toast`, and the player has an unsynced lyrics mode.
 4. Scope is hard-coded to `r_usr w_usr w_sub` (matches what we used).
 5. Home feed models have many **required** fields. A real response may fail to
    deserialize; then you get a toast "Could not load Home" and the skeleton stays.
-   Home items are mixes/playlists/albums/artists: those cards are **not playable yet**
-   (toast). They need a collection screen: new core work for M2.
+   Album/playlist/mix cards now open a `Collection` page (see `LoadCollection`); **artist** cards
+   still only toast, since there is no artist page.
 6. `LyricsResponse` has a single `lyrics: String`. Synced lyrics only work if that text is
    LRC; if the service sends timestamps in another field the crate does not expose it.
 7. TLS: `reqwest 0.13` default features ⇒ rustls + **aws-lc-rs** (C build). It compiles
@@ -58,7 +61,11 @@ gained `synced`, `Action::Toast`, and the player has an unsynced lyrics mode.
    `get_init_url()` also falls back to `urls[0]`, which is that `<BaseURL>` (a directory).
    Fetching either one earns `HTTP 403`. `tidal-api` unescapes the entities, joins the relative
    paths and never fetches a bare directory (`dash_url`/`dash_base` in `tidlers_backend`).
-10. **DASH means FLAC-in-fMP4**: for these tracks the service answers `audio/mp4` with
+10. **Mixes have no metadata call in 0.5.0**: `get_mix_tracks` returns the tracks only. The mix page
+    therefore takes its header from the Home card and keeps it (`CollectionScreen::set_collection`
+    never overwrites a header field with an empty one). If a later version adds a mix endpoint, only
+    `tidlers_backend/collection.rs::mix` changes.
+11. **DASH means FLAC-in-fMP4**: for these tracks the service answers `audio/mp4` with
     `codecs="flac"` (init segment + `moof`/`mdat` fragments) even at `LOSSLESS`. The crate has no
     stream helper at all, so the app concatenates init + segments and symphonia's `isomp4`
     demuxes them. A `MediaSource` must not report `is_seekable` while the length is unknown —

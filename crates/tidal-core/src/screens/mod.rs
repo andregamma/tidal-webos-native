@@ -1,3 +1,4 @@
+pub mod collection;
 pub mod home;
 pub mod liked;
 pub mod login;
@@ -5,7 +6,7 @@ pub mod player;
 pub mod settings;
 pub mod sidebar;
 
-use crate::model::Track;
+use crate::model::{CollectionPreview, Track};
 use crate::quality::Quality;
 use crate::services::PlayerCmd;
 
@@ -27,6 +28,8 @@ pub enum Action {
     /// Show a short message.
     Toast(String),
     Play(Track),
+    /// Open an album, a playlist or a mix from a card.
+    OpenCollection(CollectionPreview),
     /// Playback control to forward to the player.
     Transport(PlayerCmd),
     /// The user picked a language (code from `i18n::LANGUAGES`, e.g. `pt-BR`).

@@ -110,6 +110,7 @@ fn parse_args() -> Opts {
                     "home" => Start::Home,
                     "liked" => Start::Liked,
                     "settings" => Start::Settings,
+                    "collection" => Start::Collection,
                     _ => Start::Login,
                 }
             }
@@ -129,7 +130,7 @@ fn parse_args() -> Opts {
             "--duration" => o.duration = v.parse().unwrap_or(600.0),
             "--help" | "-h" => {
                 println!(
-                    "tidal-webos [--screen=login|home|liked|settings] [--size=WxH] [--play-url=URL --mime=audio/flac] [--theme=path] [--hud] [--no-vsync]\n        \
+                    "tidal-webos [--screen=login|home|liked|settings|collection] [--size=WxH] [--play-url=URL --mime=audio/flac] [--theme=path] [--hud] [--no-vsync]\n        \
                      [--screenshot=out.png [--frames=N] [--keys=down,right,ok,...]]"
                 );
                 std::process::exit(0);

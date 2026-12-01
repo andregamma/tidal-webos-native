@@ -30,6 +30,10 @@ are the main reason this is public.
   refresh and a persisted session. See `docs/auth.md` and `docs/relay.md`.
 * **Library** — Home shelves and Liked songs come from the real API. Cover art is downloaded and
   decoded on worker threads into a small GPU texture cache (LRU); see `docs/covers-and-quality.md`.
+* **Collections** — album, playlist and mix cards on Home open a page with the collection header and
+  its tracks (paged in the backend, capped at 500 with the count shown). Mixes come from the same
+  Home card because the service exposes no metadata call for them. Playing a track opens the
+  player; Back returns to the collection.
 * **Player** — `tidal-player` streams the track over HTTP, decodes it with symphonia and feeds a
   PCM queue that `tidal-sdl` plays through SDL. Play/pause, seek, a quality badge with the stream's
   real specs (`FLAC · 24-bit / 96 kHz`) and lyrics. The lyrics are **plain text you scroll with
@@ -44,8 +48,9 @@ are the main reason this is public.
 
 ## Roadmap
 
-- [ ] **Albums, playlists and mixes**: browse and open album pages, playlists and the mixes the
-      service recommends.
+- [x] **Albums, playlists and mixes**: browse and open album pages, playlists and the mixes the
+      service recommends. (A collection is a page, not a queue: playing one row does not continue
+      through the list yet — see *Playback queue*.)
 - [ ] **UI/UX fixes and improvements**: focus/navigation polish, spacing, transitions and the
       overall feel of every screen.
 - [ ] **Synced lyrics**: make the lyrics scroll with the track. The LRC parser and the scrolling
@@ -97,6 +102,7 @@ Edit `assets/theme.json` while the simulator runs: colours reload live.
 ```
 cargo run -p tidal-sdl -- --screen=home --screenshot=out.png
 cargo run -p tidal-sdl -- --screen=home --keys=down,right,ok --screenshot=out.png
+cargo run -p tidal-sdl -- --screen=collection --screenshot=out.png   # the empty collection layout
 ```
 
 The image is the layout only — empty shelves instead of real content, and no cover art.
@@ -126,7 +132,8 @@ See ARCHITECTURE.md. Short version: `tidal-core` (pure UI logic, testable) →
   redirect still depends on the client id you use (see `docs/relay.md`).
 * Protected streams are not played: tracks the service marks as encrypted fail with a message
   instead of being decrypted (see `docs/audio.md`).
-* No albums, playlists, mixes, search or queue yet: Home and Liked are the whole library.
+* No search or queue yet, and no artist pages: Home, Liked and the album/playlist/mix pages are the
+  whole library.
 * Font is Inter (SIL OFL, see `assets/fonts`), with DejaVu Sans kept as a fallback for the few
   symbols Inter lacks (the sidebar's gear). No shaping, kerning, RTL or emoji.
 

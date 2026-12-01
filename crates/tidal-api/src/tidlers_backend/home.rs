@@ -10,7 +10,7 @@ use crate::diag;
 use http::{HeaderMap, HeaderValue, Method};
 use serde_json::Value;
 use std::collections::HashMap;
-use tidal_core::model::{Card, Shelf, Track};
+use tidal_core::model::{Card, CollectionRef, Shelf, Track};
 use tidlers::{
     requests::{RequestClient, TidalRequest},
     urls::WEB_API_V2_LOCATION,
@@ -129,15 +129,20 @@ fn card(item: &Value) -> Option<Card> {
                     duration: data.get("duration").and_then(Value::as_f64).unwrap_or(0.0) as f32,
                     art,
                 }),
+                open: None,
             })
         }
-        "ALBUM" => Some(Card {
-            title: text(data, "title")?,
-            subtitle: names(data.get("artists")),
-            art_seed: data.get("id").and_then(Value::as_u64)?,
-            art: data.get("cover").and_then(Value::as_str).map(map::art_template),
-            play: None,
-        }),
+        "ALBUM" => {
+            let id = data.get("id").and_then(Value::as_u64)?;
+            Some(Card {
+                title: text(data, "title")?,
+                subtitle: names(data.get("artists")),
+                art_seed: id,
+                art: data.get("cover").and_then(Value::as_str).map(map::art_template),
+                play: None,
+                open: Some(CollectionRef::Album(id)),
+            })
+        }
         "PLAYLIST" => {
             let n = data.get("numberOfTracks").and_then(Value::as_u64);
             let img = data.get("squareImage").or_else(|| data.get("image")).and_then(Value::as_str);
@@ -147,27 +152,37 @@ fn card(item: &Value) -> Option<Card> {
                 art_seed: map::seed(data.get("uuid").and_then(Value::as_str).unwrap_or("playlist")),
                 art: img.map(map::art_template),
                 play: None,
+                open: data
+                    .get("uuid")
+                    .and_then(Value::as_str)
+                    .map(|u| CollectionRef::Playlist(u.to_string())),
             })
         }
-        "MIX" => Some(Card {
-            title: info_text(data, "titleTextInfo").unwrap_or_else(|| "Mix".into()),
-            subtitle: info_text(data, "shortSubtitleTextInfo").unwrap_or_default(),
-            art_seed: map::seed(data.get("id").and_then(Value::as_str)?),
-            art: data
-                .get("mixImages")
-                .and_then(Value::as_array)
-                .and_then(|a| a.first())
-                .and_then(|i| i.get("url"))
-                .and_then(Value::as_str)
-                .map(str::to_string),
-            play: None,
-        }),
+        "MIX" => {
+            let id = data.get("id").and_then(Value::as_str)?;
+            Some(Card {
+                title: info_text(data, "titleTextInfo").unwrap_or_else(|| "Mix".into()),
+                subtitle: info_text(data, "shortSubtitleTextInfo").unwrap_or_default(),
+                art_seed: map::seed(id),
+                art: data
+                    .get("mixImages")
+                    .and_then(Value::as_array)
+                    .and_then(|a| a.first())
+                    .and_then(|i| i.get("url"))
+                    .and_then(Value::as_str)
+                    .map(str::to_string),
+                play: None,
+                // The service has no metadata call for a mix: this card is the page's header too.
+                open: Some(CollectionRef::Mix(id.to_string())),
+            })
+        }
         "ARTIST" => Some(Card {
             title: text(data, "name")?,
             subtitle: "Artist".into(),
             art_seed: data.get("id").and_then(Value::as_u64)?,
             art: data.get("picture").and_then(Value::as_str).map(map::art_template),
             play: None,
+            open: None,
         }),
         // "DEEP_LINK" => Some(Card {
         //     title: text(data, "title")?,

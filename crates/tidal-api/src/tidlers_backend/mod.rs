@@ -13,6 +13,7 @@
 //! * The library is async; this thread owns a current-thread tokio runtime and
 //!   blocks on one command at a time.
 
+mod collection;
 mod home;
 mod map;
 mod relay;
@@ -32,7 +33,7 @@ use std::{
     time::{Duration, Instant},
 };
 use tidal_core::i18n;
-use tidal_core::model::Account;
+use tidal_core::model::{Account, CollectionRef};
 use tidal_core::quality::Quality;
 use tidal_core::services::{BackendSide, Cmd, Evt, PlayerCmd, StreamSource, StreamSpec};
 use tidlers::{
@@ -477,6 +478,7 @@ impl Backend {
             }
             Cmd::LoadHome => self.load_home(send),
             Cmd::LoadLiked => self.load_liked(send),
+            Cmd::LoadCollection(r) => self.load_collection(r, send),
             Cmd::LoadLyrics(id) => self.load_lyrics(id, send),
             Cmd::LoadAccount => self.load_account(send),
             Cmd::SetLocale(code) => self.set_locale(&code, send),
@@ -913,6 +915,25 @@ impl Backend {
         match self.rt.block_on(client.get_collection_track_favorites(Some(FAVORITES_PAGE), Some(0))) {
             Ok(r) => send(Evt::Liked(r.items.iter().map(|e| map::map_track(&e.item)).collect())),
             Err(e) => send(Evt::Error(format!("Could not load liked songs: {e}"))),
+        }
+    }
+
+    /// An album, a playlist or a mix. The header may be empty (a mix has no metadata call), in
+    /// which case the page keeps the one the Home card gave it.
+    fn load_collection(&mut self, r: CollectionRef, send: &dyn Fn(Evt)) {
+        if !self.ensure_ready(send) {
+            return;
+        }
+        let Some(client) = self.client.as_ref() else { return };
+        match self.rt.block_on(collection::fetch(client, r.clone())) {
+            Ok(c) => {
+                diag::log(&format!("collection: {r:?} -> {} tracks", c.tracks.len()));
+                send(Evt::Collection(c));
+            }
+            Err(e) => {
+                diag::log(&format!("collection: {r:?} failed: {e}"));
+                send(Evt::CollectionFailed(format!("Could not open this collection: {e}")));
+            }
         }
     }
 

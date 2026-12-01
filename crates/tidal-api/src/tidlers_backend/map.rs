@@ -74,7 +74,7 @@ pub(super) fn seed(s: &str) -> u64 {
     s.bytes().fold(14695981039346656037u64, |h, b| (h ^ b as u64).wrapping_mul(1099511628211))
 }
 
-fn join_names<'a>(names: impl Iterator<Item = &'a str>) -> String {
+pub(super) fn join_names<'a>(names: impl Iterator<Item = &'a str>) -> String {
     names.collect::<Vec<_>>().join(", ")
 }
 

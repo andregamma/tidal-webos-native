@@ -4,3 +4,4 @@
 
 pub mod minibar;
 pub mod select;
+pub mod tracklist;

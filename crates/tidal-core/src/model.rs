@@ -18,8 +18,36 @@ pub struct LyricLine {
     pub text: String,
 }
 
-/// A tile on the Home screen. Activating it plays `play` when present;
-/// albums/playlists/mixes have no single track and need a collection screen (M2).
+/// What a Home card opens when it is a collection.
+///
+/// The kinds are not interchangeable: an album is a numeric id, a playlist a UUID and a mix a
+/// hexadecimal id, and the backend uses a different call for each.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CollectionRef {
+    Album(u64),
+    Playlist(String),
+    Mix(String),
+}
+
+impl CollectionRef {
+    pub fn kind(&self) -> CollectionKind {
+        match self {
+            CollectionRef::Album(_) => CollectionKind::Album,
+            CollectionRef::Playlist(_) => CollectionKind::Playlist,
+            CollectionRef::Mix(_) => CollectionKind::Mix,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CollectionKind {
+    Album,
+    Playlist,
+    Mix,
+}
+
+/// A tile on the Home screen. Activating it plays `play` when present (a track) or opens
+/// `open` (an album, a playlist, a mix).
 #[derive(Clone, Debug)]
 pub struct Card {
     pub title: String,
@@ -28,6 +56,45 @@ pub struct Card {
     /// Cover image URL template (see `Track::art`); placeholder art until it loads.
     pub art: Option<String>,
     pub play: Option<Track>,
+    /// Set on album/playlist/mix cards: the page opening it.
+    pub open: Option<CollectionRef>,
+}
+
+/// The header a collection page shows the moment it opens, taken from the card.
+///
+/// It matters most for a mix: the service has no metadata call for mixes, so this is the only
+/// title and cover the page will ever have.
+#[derive(Clone, Debug)]
+pub struct CollectionPreview {
+    pub r: CollectionRef,
+    pub title: String,
+    pub subtitle: String,
+    pub art: Option<String>,
+    pub art_seed: u64,
+}
+
+impl CollectionPreview {
+    /// `None` for cards that are not collections (a track, an artist).
+    pub fn from_card(card: &Card) -> Option<Self> {
+        Some(CollectionPreview {
+            r: card.open.clone()?,
+            title: card.title.clone(),
+            subtitle: card.subtitle.clone(),
+            art: card.art.clone(),
+            art_seed: card.art_seed,
+        })
+    }
+}
+
+/// A collection page once the backend has answered.
+#[derive(Clone, Debug)]
+pub struct Collection {
+    pub title: String,
+    pub subtitle: String,
+    pub art: Option<String>,
+    /// Short line under the title: `2024 · 12 tracks · 48 min`.
+    pub meta: String,
+    pub tracks: Vec<Track>,
 }
 
 #[derive(Clone, Debug)]
