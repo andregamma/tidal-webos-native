@@ -5,7 +5,8 @@ use crate::i18n;
 use crate::images::Images;
 use crate::input::Key;
 use crate::quality::Quality;
-use crate::model::CollectionPreview;
+use crate::model::{CollectionPreview, Track};
+use crate::queue::Queue;
 use crate::screens::{
     collection::CollectionScreen, home::HomeScreen, liked::LikedScreen, login::LoginScreen,
     player::PlayerScreen, settings::SettingsScreen,
@@ -72,6 +73,8 @@ pub struct App {
     collection: CollectionScreen,
     /// Where Back from a collection returns to.
     collection_from: Route,
+    /// The list the current track was started from; playback continues through it.
+    queue: Option<Queue>,
     player: PlayerScreen,
     settings: SettingsScreen,
     minibar: MiniBar,
@@ -105,6 +108,7 @@ impl App {
             liked: LikedScreen::default(),
             collection: CollectionScreen::default(),
             collection_from: Route::Home,
+            queue: None,
             player: PlayerScreen::new(),
             settings: SettingsScreen::default(),
             minibar: MiniBar::new(),
@@ -258,6 +262,21 @@ impl App {
         }
     }
 
+    /// Hand a track to the backend and the player. Navigating is the caller's business: continuing
+    /// a list must not pull the user out of the page they are on.
+    fn load_track(&mut self, track: Track) {
+        if self.player.track_id() == Some(track.id) {
+            // Same track: only a finished/failed one is reloaded.
+            if self.player.is_dead() {
+                self.restart_playback();
+            }
+            return;
+        }
+        self.send(Cmd::LoadLyrics(track.id));
+        self.send(Cmd::Play { track_id: track.id, duration: track.duration });
+        self.player.open(track);
+    }
+
     fn send(&self, c: Cmd) {
         let _ = self.svc.tx.send(c);
     }
@@ -343,7 +362,11 @@ impl App {
                 Evt::StreamInfo(i) => self.player.set_stream_info(i),
                 Evt::Position(s) => self.player.set_position(s),
                 Evt::Seeked(s) => self.player.on_seeked(s),
-                Evt::TrackEnded => self.player.on_ended(),
+                // Continue through the list this track came from; at its end, the old stopped state.
+                Evt::TrackEnded => match self.queue.as_mut().and_then(Queue::advance) {
+                    Some(track) => self.load_track(track),
+                    None => self.player.on_ended(),
+                },
                 Evt::PlaybackError(m) => {
                     self.player.on_failed();
                     self.toast = Some((m, 5.0));
@@ -472,17 +495,18 @@ impl App {
                             }
                         }
                         Action::Play(track) => {
+                            // A single track has nothing behind it.
+                            self.queue = None;
                             self.return_to = self.route;
-                            if self.player.track_id() == Some(track.id) {
-                                // Same track: just show the player. Only a finished/failed one is reloaded.
-                                if self.player.is_dead() {
-                                    self.restart_playback();
-                                }
-                            } else {
-                                self.send(Cmd::LoadLyrics(track.id));
-                                self.send(Cmd::Play { track_id: track.id, duration: track.duration });
-                                self.player.open(track);
-                            }
+                            self.load_track(track);
+                            self.goto(Route::Player);
+                        }
+                        Action::PlayFrom { tracks, index } => {
+                            let Some(queue) = Queue::new(tracks, index) else { return };
+                            let track = queue.current().clone();
+                            self.queue = Some(queue);
+                            self.return_to = self.route;
+                            self.load_track(track);
                             self.goto(Route::Player);
                         }
                     }
@@ -1025,6 +1049,56 @@ mod tests {
         assert_eq!(app.route(), Route::Collection);
         press(&mut app, Key::Down);
         assert_eq!(app.focus, Focus::Bar);
+    }
+
+    #[test]
+    fn a_collection_keeps_playing_after_the_track_ends() {
+        let (mut app, be) = collection_app();
+        press(&mut app, Key::Ok); // open the album page
+        be.tx.send(Evt::Collection(album_page(3))).unwrap();
+        settle(&mut app);
+        press(&mut app, Key::Ok); // play the first row
+        assert_eq!(app.player.track_id(), Some(1));
+        press(&mut app, Key::Back); // back to the page it was played from
+        let _ = be.rx.try_iter().count();
+
+        be.tx.send(Evt::TrackEnded).unwrap();
+        settle(&mut app);
+        assert!(be.rx.try_iter().any(|c| matches!(c, Cmd::Play { track_id: 2, .. })));
+        assert_eq!(app.player.track_id(), Some(2));
+        assert_eq!(app.route(), Route::Collection, "continuing must not navigate");
+    }
+
+    #[test]
+    fn the_last_track_of_a_collection_ends_playback() {
+        let (mut app, be) = collection_app();
+        press(&mut app, Key::Ok);
+        be.tx.send(Evt::Collection(album_page(1))).unwrap();
+        settle(&mut app);
+        press(&mut app, Key::Ok);
+        press(&mut app, Key::Back);
+        let _ = be.rx.try_iter().count();
+
+        be.tx.send(Evt::TrackEnded).unwrap();
+        settle(&mut app);
+        assert!(!be.rx.try_iter().any(|c| matches!(c, Cmd::Play { .. })), "no loop");
+        assert!(app.player.is_dead());
+    }
+
+    #[test]
+    fn a_single_track_does_not_continue_through_the_last_list() {
+        let (mut app, be, _p) = home_app(&[7, 8]);
+        press(&mut app, Key::Ok); // play 7 on its own
+        press(&mut app, Key::Back);
+        press(&mut app, Key::Right);
+        press(&mut app, Key::Ok); // play 8 on its own
+        press(&mut app, Key::Back);
+        let _ = be.rx.try_iter().count();
+
+        be.tx.send(Evt::TrackEnded).unwrap();
+        settle(&mut app);
+        assert!(!be.rx.try_iter().any(|c| matches!(c, Cmd::Play { .. })));
+        assert!(app.player.is_dead());
     }
 
     // ---- audio quality ----------------------------------------------------------------

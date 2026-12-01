@@ -28,6 +28,8 @@ pub enum Action {
     /// Show a short message.
     Toast(String),
     Play(Track),
+    /// Play `tracks[index]` and keep going through the rest of the list when it ends.
+    PlayFrom { tracks: Vec<Track>, index: usize },
     /// Open an album, a playlist or a mix from a card.
     OpenCollection(CollectionPreview),
     /// Playback control to forward to the player.

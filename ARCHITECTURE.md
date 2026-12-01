@@ -56,6 +56,15 @@ their normal meaning everywhere else. Up/Back leaves the bar; Left/Right pick pl
 A finished or failed stream is flagged (`PlayerScreen::is_dead`): play then reloads it with a new `Cmd::Play`,
 because a `Resume` would reach no stream. Selecting the track that is already playing only shows the player.
 
+### Queue (continuous playback)
+The list a track was started from lives in `App` (`tidal_core::queue::Queue`), not in the backend and not in a
+`Cmd`/`Evt`: a collection page returns `Action::PlayFrom { tracks, index }`, and on `Evt::TrackEnded` the app
+loads the next track with the same `Cmd::Play` a click uses, **without navigating** — the user stays on whatever
+page they were on and the mini bar follows. The end of the list keeps the old stopped state (no looping), and
+playing a single track (Home, Liked) clears the queue. The UI deliberately does not show the queue position
+(the service's own client does not either). Manual "add to queue" is not implemented; Next/Prev keep their
+existing transport meaning.
+
 ### Collection pages
 An album, a playlist and a mix share `screens/collection.rs`: the same header and track rows, with
 `Route::Collection` and one `Cmd::LoadCollection(CollectionRef)` — the ref says which backend path to

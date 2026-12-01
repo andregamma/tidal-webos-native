@@ -111,11 +111,8 @@ impl CollectionScreen {
             // goes to the sidebar like on every other content page.
             Key::Left => return Action::FocusSidebar,
             Key::Back => return Action::Back,
-            Key::Ok => {
-                if let Some(t) = self.tracks.get(self.list.selected()) {
-                    return Action::Play(t.clone());
-                }
-            }
+            // The empty page returned above, so there is always a list to hand over.
+            Key::Ok => return Action::PlayFrom { tracks: self.tracks.clone(), index: self.list.selected() },
             _ => {}
         }
         Action::None
@@ -244,8 +241,12 @@ mod tests {
         assert!(matches!(s.on_key(Key::Down), Action::None));
         assert!(matches!(s.on_key(Key::Down), Action::FocusBar));
         match s.on_key(Key::Ok) {
-            Action::Play(t) => assert_eq!(t.id, 1),
-            other => panic!("expected a play action, got {other:?}"),
+            Action::PlayFrom { tracks, index } => {
+                assert_eq!(index, 1);
+                assert_eq!(tracks.len(), 2, "the page hands over the list, not just the row");
+                assert_eq!(tracks[index].id, 1);
+            }
+            other => panic!("expected a play-from action, got {other:?}"),
         }
     }
 
