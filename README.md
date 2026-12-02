@@ -55,8 +55,9 @@ are the main reason this is public.
 - [x] **Albums, playlists and mixes**: browse and open album pages, playlists and the mixes the
       service recommends. (A collection is a page, not a queue: playing one row does not continue
       through the list yet — see *Playback queue*.)
-- [ ] **UI/UX fixes and improvements**: focus/navigation polish, spacing, transitions and the
-      overall feel of every screen.
+- [x] **UI/UX fixes and improvements**: first pass — black theme like the service's own client,
+      labels and chips that no longer overlap (player hint, mini-bar quality chip, Home/Liked
+      spacing) and consistent margins. Transitions and further focus polish stay open.
 - [ ] **Synced lyrics**: make the lyrics scroll with the track. The LRC parser and the scrolling
       code exist, but the service delivers untimed text, so today the player shows a static list and
       asks you to scroll with Up/Down. Also polish that layout (the header line collides with the

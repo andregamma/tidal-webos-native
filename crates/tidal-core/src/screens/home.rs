@@ -105,7 +105,8 @@ impl HomeScreen {
         let view_h = H - TOP - self.inset;
         let max_y = (n * PITCH - view_h).max(0.0);
         self.scroll_y.set((self.row as f32 * PITCH).min(max_y));
-        let view_w = W - LEFT;
+        // Same 96px right margin as the lists, so the last card never touches the screen edge.
+        let view_w = W - LEFT - 96.0;
         for (ri, s) in self.shelves.iter_mut().enumerate() {
             let max_x = (s.cards.len() as f32 * STEP - GAP - view_w).max(0.0);
             s.scroll_x.set(((s.col as f32 - 1.0).max(0.0) * STEP).min(max_x));
@@ -160,7 +161,7 @@ impl HomeScreen {
             if y > H || y + PITCH < 0.0 {
                 continue;
             }
-            out.text(LEFT, y, 34.0, t.text, &s.title);
+            out.text(LEFT, y, 34.0, t.text, &fit_text(cx.m, &s.title, 34.0, W - LEFT - 96.0));
             let y0 = y + 60.0;
             let sx = s.scroll_x.value;
             for (ci, card) in s.cards.iter().enumerate() {
@@ -177,7 +178,7 @@ impl HomeScreen {
                 let title = fit_text(cx.m, &card.title, 26.0, CARD);
                 out.text(x, y0 + CARD + 18.0, 26.0, t.text, &title);
                 let sub = fit_text(cx.m, &card.subtitle, 22.0, CARD);
-                out.text(x, y0 + CARD + 52.0, 22.0, t.text_dim, &sub);
+                out.text(x, y0 + CARD + 58.0, 22.0, t.text_dim, &sub);
             }
         }
         out.clip(None);

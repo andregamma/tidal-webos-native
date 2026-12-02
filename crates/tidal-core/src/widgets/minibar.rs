@@ -96,6 +96,18 @@ impl MiniBar {
         Rect::new(r.right() - 20.0 - BTN, r.y + (r.h - BTN) / 2.0, BTN, BTN)
     }
 
+    /// `(left, right)` of the progress span. It is cut short when the quality chip needs the room
+    /// between it and the open button, so the times and the chip can never share pixels.
+    fn progress_span(r: Rect, chip_w: Option<f32>) -> (f32, f32) {
+        let x0 = r.x + 736.0;
+        let nominal = r.x + 1360.0;
+        let x1 = match chip_w {
+            Some(w) => (r.right() - 20.0 - BTN - 24.0 - w - 40.0).min(nominal),
+            None => nominal,
+        };
+        (x0, x1.max(x0 + 340.0))
+    }
+
     fn button(out: &mut DrawList, t: &Theme, rect: Rect, focused: bool) {
         if focused {
             out.rect(rect.inset(-6.0), t.accent, rect.w / 2.0 + 6.0);
@@ -133,8 +145,24 @@ impl MiniBar {
             ui::text_centered(out, cx.m, play, 30.0, t.text, "▶");
         }
 
-        // Progress with elapsed / total time.
-        let (x0, x1) = (r.x + 736.0, r.x + 1360.0);
+        // Open the full player.
+        let open = Self::open_rect(r);
+        // Quality chip, left of the open button: the stream's own specs, coloured by its tier.
+        let chip = np.quality.and_then(Quality::specs).map(|label| {
+            let (bg, fg) = np
+                .quality
+                .and_then(Quality::of_stream)
+                .map_or((t.surface_focus, t.text_dim), |q| (q.chip_bg(), q.color()));
+            // Never wider than the room left of the open button and right of the progress minimum.
+            let max_w = open.x - 24.0 - (r.x + 736.0 + 380.0) - 32.0;
+            let label = fit_text(cx.m, &label, 22.0, max_w.max(0.0));
+            let w = cx.m.text_width(&label, 22.0) + 32.0;
+            let y = cy - (22.0 * 1.2 + 20.0) / 2.0;
+            (Rect::new(open.x - 24.0 - w, y, w, 22.0 * 1.2 + 20.0), label, bg, fg)
+        });
+
+        // Progress with elapsed / total time; it ends before the chip.
+        let (x0, x1) = Self::progress_span(r, chip.as_ref().map(|c| c.0.w));
         out.text(x0, cy - 13.0, 22.0, t.text_dim, &ui::fmt_time(np.pos));
         ui::text_right(out, cx.m, x1, cy - 13.0, 22.0, t.text_dim, &ui::fmt_time(np.track.duration));
         let (bx, bw) = (x0 + 72.0, (x1 - x0) - 144.0);
@@ -142,20 +170,12 @@ impl MiniBar {
         let frac = if np.track.duration > 0.0 { (np.pos / np.track.duration).clamp(0.0, 1.0) } else { 0.0 };
         out.rect(Rect::new(bx, cy - 3.0, bw * frac, 6.0), t.accent, 3.0);
 
-        // Open the full player.
-        let open = Self::open_rect(r);
         Self::button(out, t, open, focused && self.sel == BTN_OPEN);
         ui::text_centered(out, cx.m, open, 44.0, t.text, "⌃");
 
-        // Quality chip, left of the open button: the stream's own specs, coloured by its tier.
-        if let Some(label) = np.quality.and_then(Quality::specs) {
-            let (bg, fg) = np
-                .quality
-                .and_then(Quality::of_stream)
-                .map_or((t.surface_focus, t.text_dim), |q| (q.chip_bg(), q.color()));
-            let w = cx.m.text_width(&label, 22.0) + 32.0;
-            let x = open.x - 24.0 - w;
-            ui::chip(out, cx.m, x, cy - (22.0 * 1.2 + 20.0) / 2.0, &label, 22.0, bg, fg);
+        if let Some((cr, label, bg, fg)) = chip {
+            out.rect(cr, bg, cr.h / 2.0);
+            out.text(cr.x + 16.0, cr.y + 10.0, 22.0, fg, &label);
         }
 
         out.set_alpha(1.0);
@@ -226,6 +246,16 @@ mod tests {
         let r = MiniBar::rect();
         assert!(r.x >= COLLAPSED_W && r.right() <= W && r.bottom() <= H);
         assert!(RESERVED >= H - r.y);
+    }
+
+    #[test]
+    fn a_quality_chip_shortens_the_progress_instead_of_overlapping_it() {
+        let r = MiniBar::rect();
+        let (x0, x1) = MiniBar::progress_span(r, Some(307.0));
+        let chip_left = r.right() - 20.0 - BTN - 24.0 - 307.0;
+        assert!(x1 + 40.0 <= chip_left + 0.01, "the times end at {x1}, the chip starts at {chip_left}");
+        assert!(x1 > x0 + 300.0, "the bar still has room to mean something");
+        assert_eq!(MiniBar::progress_span(r, None), (r.x + 736.0, r.x + 1360.0));
     }
 
     #[test]

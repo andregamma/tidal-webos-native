@@ -2,8 +2,9 @@ use super::Action;
 use crate::draw::DrawList;
 use crate::geom::{Color, Rect};
 use crate::input::Key;
+use crate::text::fit_text;
 use crate::ui;
-use crate::Cx;
+use crate::{Cx, W};
 use qrcode::{Color as Module, QrCode};
 
 /// How long the phone has to open the link and come back through the relay, in seconds.
@@ -303,7 +304,9 @@ impl LoginScreen {
         }
 
         out.text(800.0, 340.0, 32.0, t.text_dim, "1. Scan the code, or open");
-        out.text(800.0, 392.0, 46.0, t.accent, &c.verify_url);
+        // A long address is trimmed rather than drawn over the edge of the screen.
+        let url = fit_text(cx.m, &c.verify_url, 46.0, W - 800.0 - 80.0);
+        out.text(800.0, 392.0, 46.0, t.accent, &url);
         out.text(800.0, 520.0, 32.0, t.text_dim, "2. Enter this code");
         out.text(800.0, 572.0, 110.0, t.text, &c.user_code);
         let a = 0.45 + 0.35 * (cx.time * 3.0).sin();

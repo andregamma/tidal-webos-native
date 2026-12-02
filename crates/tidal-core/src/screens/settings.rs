@@ -41,8 +41,8 @@ const VALUE_X: f32 = 280.0;
 const SECTION_QUALITY_Y: f32 = 466.0;
 const QUALITY_Y: f32 = 510.0;
 const HINT_Y: f32 = 606.0;
-const SECTION_LANGUAGE_Y: f32 = 664.0;
-const FIELD_Y: f32 = 708.0;
+const SECTION_LANGUAGE_Y: f32 = 676.0;
+const FIELD_Y: f32 = 720.0;
 const FIELD_W: f32 = 720.0;
 const FIELD_H: f32 = 84.0;
 

@@ -238,7 +238,8 @@ impl PlayerScreen {
         } else {
             ui::text_centered(out, cx.m, c, 30.0, t.text, "▶");
         }
-        out.text(bx, by + 96.0, 22.0, t.text_dim, "◀ ▶  seek 10s  ·  Q  audio quality");
+        // Beside the transport button (444..516), not across it.
+        out.text(bx + 360.0, by + 96.0, 22.0, t.text_dim, "◀ ▶  seek 10s  ·  Q  audio quality");
 
         // Lyrics.
         out.clip(Some(Rect::new(LYRIC_X - 20.0, 60.0, LYRIC_W + 60.0, H - 120.0)));
@@ -365,6 +366,26 @@ mod tests {
         assert!(texts.iter().any(|s| s == "FLAC · 24-bit / 96 kHz"), "{texts:?}");
         // The device's own format is logged, not drawn.
         assert!(!texts.iter().any(|s| s.contains("SDL output")), "{texts:?}");
+    }
+
+    #[test]
+    fn the_transport_hint_sits_beside_the_play_button() {
+        let mut p = PlayerScreen::new();
+        p.open(track());
+        let (theme, m) = (Theme::default(), MonoMetrics);
+        let cx = Cx { theme: &theme, m: &m, images: &crate::images::NoImages, time: 0.0 };
+        let mut out = DrawList::new();
+        p.view(&mut out, &cx);
+        let hint = out
+            .cmds
+            .iter()
+            .find_map(|c| match c {
+                crate::draw::Cmd::Text { x, text, .. } if text.contains("seek 10s") => Some(*x),
+                _ => None,
+            })
+            .expect("the hint is drawn");
+        // The transport circle is 72px wide, centred on the progress bar (x = 444..516).
+        assert!(hint >= 540.0, "the hint at {hint} would sit on the button");
     }
 
     #[test]

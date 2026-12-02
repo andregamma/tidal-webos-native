@@ -107,7 +107,10 @@ impl Sidebar {
         let icon = fit(LOGO_ICON_BOX, cx.images, LOGO_ICON_KEY);
         let wide = fit(LOGO_WIDE_BOX, cx.images, LOGO_WIDE_KEY);
         if icon.is_none() && wide.is_none() {
-            out.text(36.0, 110.0, 40.0, cx.theme.accent, "TIDAL");
+            // The fallback has to live inside the rail: the collapsed one is only 120px wide. It grows
+            // with the rail so the open animation does not make it jump.
+            let size = 26.0 + 14.0 * e;
+            out.text(36.0, 110.0 + (40.0 - size) / 2.0, size, cx.theme.accent, "TIDAL");
             return;
         }
         if let Some(r) = wide {

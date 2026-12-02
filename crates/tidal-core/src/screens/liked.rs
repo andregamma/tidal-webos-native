@@ -63,7 +63,7 @@ impl LikedScreen {
         let t = &cx.theme;
         out.clip(Some(Rect::new(COLLAPSED_W, 0.0, W - COLLAPSED_W, H)));
         out.text(LEFT, 70.0, 56.0, t.text, "Liked songs");
-        out.text(LEFT, 140.0, 28.0, t.text_dim, &format!("{} tracks", self.tracks.len()));
+        out.text(LEFT, 148.0, 28.0, t.text_dim, &format!("{} tracks", self.tracks.len()));
 
         let list_w = W - LEFT - 96.0;
         out.clip(Some(Rect::new(COLLAPSED_W, LIST_TOP - 10.0, W - COLLAPSED_W, H - LIST_TOP + 10.0 - self.list.inset())));

@@ -20,14 +20,16 @@ pub struct Theme {
 impl Default for Theme {
     fn default() -> Self {
         let h = |s: &str| Color::from_hex(s).unwrap();
+        // Black and white, like the service's own client: the artwork and the tier badge are the
+        // only colours on screen.
         Theme {
-            bg: h("#0b0d12"),
-            sidebar_bg: h("#12151c"),
-            surface: h("#1a1f2a"),
-            surface_focus: h("#2a3142"),
-            text: h("#f2f4f8"),
-            text_dim: h("#8b93a7"),
-            accent: h("#2ee6d0"),
+            bg: h("#000000"),
+            sidebar_bg: h("#000000"),
+            surface: h("#141414"),
+            surface_focus: h("#262626"),
+            text: h("#ffffff"),
+            text_dim: h("#9e9e9e"),
+            accent: h("#ffffff"),
             card_radius: 18.0,
         }
     }

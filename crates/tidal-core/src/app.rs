@@ -180,7 +180,7 @@ impl App {
         self.quality = quality;
         self.settings.set_quality(quality);
         self.send(Cmd::SetQuality(quality));
-        self.toast = Some((format!("Qualidade do áudio: {}", quality.label()), 3.0));
+        self.toast = Some((format!("Audio quality: {}", quality.label()), 3.0));
     }
 
     /// The user picked a language: tell the backend (applies + persists it) and refetch what the
@@ -194,7 +194,7 @@ impl App {
         self.settings.set_locale(&code);
         self.send(Cmd::SetLocale(code.clone()));
         self.send(Cmd::LoadHome);
-        self.toast = Some((format!("Idioma: {}", i18n::language_name(&code)), 3.0));
+        self.toast = Some((format!("Language: {}", i18n::language_name(&code)), 3.0));
     }
 
     pub fn route(&self) -> Route {
@@ -235,7 +235,7 @@ impl App {
             return;
         }
         if !self.has_track() {
-            self.toast = Some(("Nenhuma música tocando".into(), 3.0));
+            self.toast = Some(("Nothing is playing".into(), 3.0));
             return;
         }
         self.return_to = self.route;
@@ -613,14 +613,14 @@ impl App {
         out.rect(Rect::new(0.0, 0.0, W, H), Color::BLACK.with_alpha(0.6), 0.0);
         out.rect(box_, t.surface, 28.0);
         let title = Rect::new(box_.x, box_.y + 64.0, w, 48.0);
-        ui::text_centered(out, cx.m, title, 38.0, t.text, "Fechar o aplicativo?");
+        ui::text_centered(out, cx.m, title, 38.0, t.text, "Close the app?");
         let hint = Rect::new(box_.x, box_.y + 132.0, w, 36.0);
-        ui::text_centered(out, cx.m, hint, 24.0, t.text_dim, "Voltar mantém o app aberto.");
+        ui::text_centered(out, cx.m, hint, 24.0, t.text_dim, "Back keeps the app open.");
 
         let (bw, bh, gap) = (300.0, 76.0, 40.0);
         let x0 = box_.x + (w - (bw * 2.0 + gap)) / 2.0;
         let y = box_.bottom() - 56.0 - bh;
-        for (i, label) in ["Cancelar", "Sair"].iter().enumerate() {
+        for (i, label) in ["Cancel", "Quit"].iter().enumerate() {
             let r = Rect::new(x0 + i as f32 * (bw + gap), y, bw, bh);
             let focused = d.quit_focused == (i == 1);
             let bg = if focused { t.accent } else { t.surface_focus };
@@ -934,12 +934,12 @@ mod tests {
 
         press(&mut app, Key::Back);
         assert!(!app.should_quit(), "the first Back only asks");
-        assert!(texts(&app).iter().any(|s| s.contains("Fechar o aplicativo?")));
+        assert!(texts(&app).iter().any(|s| s.contains("Close the app?")));
 
         // Back on the question keeps the app open, still on the sidebar.
         press(&mut app, Key::Back);
         assert!(!app.should_quit());
-        assert!(!texts(&app).iter().any(|s| s.contains("Fechar o aplicativo?")));
+        assert!(!texts(&app).iter().any(|s| s.contains("Close the app?")));
         assert_eq!(app.focus, Focus::Sidebar);
     }
 
@@ -948,7 +948,7 @@ mod tests {
         let (mut app, _be, _p) = home_app(&[1]);
         press(&mut app, Key::Left);
         press(&mut app, Key::Back);
-        press(&mut app, Key::Right); // "Sair"
+        press(&mut app, Key::Right); // "Quit"
         press(&mut app, Key::Ok);
         assert!(app.should_quit());
     }
@@ -958,9 +958,9 @@ mod tests {
         let (mut app, _be, _p) = home_app(&[1]);
         press(&mut app, Key::Left);
         press(&mut app, Key::Back);
-        press(&mut app, Key::Ok); // "Cancelar" is the default
+        press(&mut app, Key::Ok); // "Cancel" is the default
         assert!(!app.should_quit());
-        assert!(!texts(&app).iter().any(|s| s.contains("Fechar o aplicativo?")));
+        assert!(!texts(&app).iter().any(|s| s.contains("Close the app?")));
     }
 
     // ---- collections: albums, playlists and mixes ---------------------------------------
