@@ -18,6 +18,7 @@ mod home;
 mod map;
 mod relay;
 
+use crate::db8;
 use crate::diag;
 use crate::paths::session_files;
 use crate::settings;
@@ -291,8 +292,13 @@ fn quality_for(account: Option<&str>, forced: Option<&str>, preference: Quality)
 }
 
 fn read_saved(path: &Path) -> Option<Saved> {
-    let text = fs::read_to_string(path).ok()?;
-    let saved: Saved = serde_json::from_str(&text).ok()?;
+    parse_saved(&fs::read(path).ok()?)
+}
+
+/// Decode the saved sign-in from any copy of it (a file or the DB8 object). An object with only a
+/// token was written before PKCE existed, which means the device-code flow.
+fn parse_saved(bytes: &[u8]) -> Option<Saved> {
+    let saved: Saved = serde_json::from_slice(bytes).ok()?;
     (!saved.refresh_token.is_empty()).then_some(saved)
 }
 
@@ -474,6 +480,7 @@ impl Backend {
                 for p in &self.session_paths {
                     let _ = fs::remove_file(p);
                 }
+                db8::forget(db8::SESSION_KEY);
                 send(Evt::LoginRequired);
             }
             Cmd::LoadHome => self.load_home(send),
@@ -502,6 +509,15 @@ impl Backend {
                 Err(e) => diag::log(&format!("could not save the session to {}: {e}", path.display())),
             }
         }
+        // The copy that survives on the TV: no file does, DB8 does (see [`crate::db8`]).
+        match serde_json::to_vec(&want) {
+            Ok(data) if db8::save(db8::SESSION_KEY, &data) => {
+                diag::log("session saved to DB8");
+                good += 1;
+            }
+            Ok(_) => {}
+            Err(e) => diag::log(&format!("session: could not serialise it: {e}")),
+        }
         if good == 0 {
             send(Evt::Error("Could not save the session: you will have to sign in again next time.".into()));
         }
@@ -519,6 +535,12 @@ impl Backend {
                 }
                 None => diag::log(&format!("no usable session in {}", path.display())),
             }
+        }
+        // The copy that is actually still there on the TV (see [`crate::db8`]).
+        if let Some(saved) = db8::load(db8::SESSION_KEY).as_deref().and_then(parse_saved) {
+            let flow = if saved.flow == Flow::Pkce { "pkce" } else { "device-code" };
+            diag::log(&format!("session found in DB8 ({flow} sign-in)"));
+            return Some(saved);
         }
         None
     }
@@ -541,7 +563,12 @@ impl Backend {
                     diag::log("restore: session restored");
                     self.client = Some(client);
                     // Heal: re-create any copy that went missing (volatile dir, wiped app dir...).
-                    if self.session_paths.iter().any(|p| read_saved(p).as_ref() != Some(&saved)) {
+                    let file_missing =
+                        self.session_paths.iter().any(|p| read_saved(p).as_ref() != Some(&saved));
+                    let db8_missing = db8::AVAILABLE
+                        && db8::load(db8::SESSION_KEY).as_deref().and_then(parse_saved).as_ref()
+                            != Some(&saved);
+                    if file_missing || db8_missing {
                         self.save(&token, saved.flow, send);
                     }
                     return Restore::Restored;

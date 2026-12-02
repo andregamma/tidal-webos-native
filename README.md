@@ -45,11 +45,16 @@ are the main reason this is public.
   what the account can stream) and interface language. `Q` (the remote's green button) jumps
   straight to the quality field.
 * **TV build** — NDK cross-build and `.ipk` packaging are automated in CI. See `docs/webos.md`.
+* **Persistence on the TV** — the saved session, the language and the audio quality survive a
+  restart. They live in
+  DB8 (`luna://com.palm.db`) with the packaged `.tide-state` folder as the file fallback; the
+  `store: …` line in `tide.log` says which one served the run.
 
 ## Roadmap
 
 - [x] **Albums, playlists and mixes**: browse and open album pages, playlists and the mixes the
-      service recommends.
+      service recommends. (A collection is a page, not a queue: playing one row does not continue
+      through the list yet — see *Playback queue*.)
 - [ ] **UI/UX fixes and improvements**: focus/navigation polish, spacing, transitions and the
       overall feel of every screen.
 - [ ] **Synced lyrics**: make the lyrics scroll with the track. The LRC parser and the scrolling
@@ -67,15 +72,21 @@ are the main reason this is public.
 
 These are reproduced on a real TV, so they are the current priority:
 
-* **Sign-in is not persisted on the TV** (real device): the saved session is not read back on the
-  next launch, so the app asks to sign in again.
-* **Settings are not persisted on the TV either**: audio quality and language fall back to their
-  defaults on every launch.
 * **Overlapping elements**: the quality badge and the elapsed time collide in the mini bar, the
   quality badge overlaps other content in the player, and the lyrics area collides with the header
   text at the top of the player.
-* **Back in the player closes the app**: pressing Back while the player is open should only leave
-  the player and return to the previous screen.
+* **Back**: fixed and confirmed on a real TV. webOS keeps the remote's Back for itself unless a
+  native SDL app claims it, and then opens its own "close the app?" popup on the first press. The TV
+  build sets the `SDL_WEBOS_ACCESS_POLICY_KEYS_BACK` hint before `SDL_Init` (what the webOS Homebrew
+  native fixtures do), so Back arrives as scancode 482 and the app handles it: it goes back a screen,
+  and on the sidebar it opens the app's own "Fechar o aplicativo?" question — the platform's exit
+  popup cannot be asked for by a native app (it is `webOS.platformBack()`, a web-app API). A
+  platform close request (`SDL_QUIT`) is still treated as a Back press.
+* **A freeze of some seconds right after Home loads: under investigation.** Nothing on the frame
+  thread blocks by design (network, decode and storage all run off it), so the TV build now measures
+  itself: the HUD shows `slow <phase> <ms>` — the worst of `input`, `update`, `draw` or `gl` in the
+  last second — and any frame over 400 ms goes to the log as `frame: … ms (input …, update …, draw
+  …, gl …)`. That line, plus the phase the HUD names, says which side to fix.
 * **Lyrics do not follow playback**: the player only auto-scrolls when the lines carry LRC
   timestamps, and the service sends none, so the screen shows "Lyrics are not time-synced ·
   Up/Down to scroll" and stays still until you scroll it yourself.

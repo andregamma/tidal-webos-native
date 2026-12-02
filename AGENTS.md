@@ -74,6 +74,10 @@ make relay-check  # relay type-check for wasm32-unknown-unknown
 * Settings (audio quality, locale) are persisted by `tidal_api::settings` into
   `tide-settings.json` and survive logout; quality is a ceiling request capped by
   the account's `highestSoundQuality`, and `TIDAL_QUALITY` overrides both.
+* **On the TV both the session and the settings live in DB8** (`crates/tidal-api/src/db8.rs`, Cargo
+  feature `webos`, ACG `database.operation` in `packaging/appinfo.json`): a packaged app has no
+  directory that survives a restart, so TV state must never go back into a file. `cargo clippy -p
+  tidal-api --features webos` type-checks that module; nothing on a desktop can run it.
 * `tidlers` is pinned (`=0.5.0`); don't bump it casually.
 * `crates/tidal-relay` must stay out of the root workspace: it is a wasm/Workers
   build and would break host builds.

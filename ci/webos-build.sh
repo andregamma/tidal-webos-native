@@ -42,7 +42,9 @@ export RUSTFLAGS="${RUSTFLAGS:-} -L native=$BUILD/sdl-dist/lib -C link-arg=-Wl,-
 # Prebuilt std is not available for every host: BUILD_STD=1 uses -Z build-std (needs rust-src).
 EXTRA=()
 if [ "${BUILD_STD:-0}" = 1 ]; then export RUSTC_BOOTSTRAP=1; EXTRA=(-Z build-std=std,panic_abort); fi
-cargo build --release --target "$TARGET" -p tidal-sdl "${EXTRA[@]}"
+# `webos` turns on the DB8 store (src/db8.rs): the TV build keeps the session and the settings there,
+# because a packaged app has no directory that survives a restart.
+cargo build --release --target "$TARGET" -p tidal-sdl --features webos "${EXTRA[@]}"
 BIN=$ROOT/target/$TARGET/release/tidal-webos
 "$SDK/bin/arm-webos-linux-gnueabi-strip" -o "$BUILD/tidal-webos.stripped" "$BIN"
 

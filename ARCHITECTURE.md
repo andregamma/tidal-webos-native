@@ -70,15 +70,15 @@ An album, a playlist and a mix share `screens/collection.rs`: the same header an
 `Route::Collection` and one `Cmd::LoadCollection(CollectionRef)` — the ref says which backend path to
 take (`Album(u64)`, `Playlist(uuid)`, `Mix(id)`). The list itself (selection, smooth scroll, focus
 highlight, row layout, culling, bottom inset) is `widgets/tracklist.rs`, shared with Liked songs; the
-screens differ only in their header, their empty state and what Back does. The page opens
-**immediately** with the header from the card (a `CollectionPreview`) and a skeleton list;
-`Evt::Collection` fills the tracks and only overwrites a header field the service actually sent
-(`set_collection`). That merge is what makes a mix work at all: `tidlers` 0.5.0 has `get_mix_tracks`
-and no metadata call, so the card's title, subtitle and image are the page's header for good. Back
-pops to the page that opened the collection (`collection_from`), while Left still goes to the
-sidebar; playing a row sends `Cmd::Play` and sets `return_to = Collection`, so Back from the player
-comes back here. The backend pages at 100 tracks (the API's limit) and stops at 500, saying so in
-the meta line; a page that fails after some tracks arrived keeps them and logs the error.
+screens differ only in their header, their empty state and what Back does. The page opens **immediately** with the header from
+the card (a `CollectionPreview`) and a skeleton list; `Evt::Collection` fills the tracks and only
+overwrites a header field the service actually sent (`set_collection`). That merge is what makes a
+mix work at all: `tidlers` 0.5.0 has `get_mix_tracks` and no metadata call, so the card's title,
+subtitle and image are the page's header for good. Back pops to the page that opened the collection
+(`collection_from`), while Left still goes to the sidebar; playing a row sends `Cmd::Play` and sets
+`return_to = Collection`, so Back from the player comes back here. The backend pages at 100 tracks
+(the API's limit) and stops at 500, saying so in the meta line; a page that fails after some tracks
+arrived keeps them and logs the error.
 
 ## 4. Rendering
 * Logical canvas is 1920×1080; `Renderer::set_drawable_size` scales it
@@ -113,8 +113,8 @@ account (`Evt::Account`: name, e-mail, plan), an **audio quality** select (`tida
 Low/High/Lossless/Max, Max = HiRes) and a language select fed by `tidal_core::i18n::LANGUAGES` (codes like
 `pt-BR`). Up/Down move between the two fields; OK opens a list. Picking a language sends `Cmd::SetLocale`, picking
 a quality `Cmd::SetQuality`; the backend stores both, applies them to the live client and every later one
-(`new_client`), and persists them through `tidal_api::settings` (`tide-settings.json`, same multi-location storage as
-the session, kept across logout). `tidal-sdl` loads them at start and gives them to `App::with_locale` /
+(`new_client`), and persists them through `tidal_api::settings` (`tide-settings.json` on the desktop, DB8 on the
+TV — `tidal-api/src/db8.rs` — kept across logout). `tidal-sdl` loads them at start and gives them to `App::with_locale` /
 `App::with_quality`; `App::locale()` is the key for the app's own i18n texts. The quality is a *ceiling request*:
 the backend caps it by the account's `highestSoundQuality` at play time, so the default `max` means "the best this
 account can stream". `TIDAL_QUALITY` still overrides both, for debugging.
@@ -127,7 +127,7 @@ quality badge with the stream's own specs (`FLAC · 24-bit / 96 kHz`), coloured 
 white/lossless, amber/max); the device format is only logged (`audio: device opened at ...`).
 
 ## 6. Roadmap
-* **M1 Auth (done; signs in against the real service, but the saved session does not survive a restart on the TV — see README, *Known issues*)**: PKCE (HiRes) whose callback comes back through
+* **M1 Auth (done; signs in against the real service, and the saved session survives a restart on a real TV — DB8 or the packaged `.tide-state` folder)**: PKCE (HiRes) whose callback comes back through
   a small Worker relay — nothing is served from the TV, so any network works — and the device-code flow as
   fallback (CD), real QR, token persistence + refresh. See `docs/auth.md` and `docs/relay.md`.
 * **M2 Data**: real Home/Liked; async image loading → textures (add an `Image`

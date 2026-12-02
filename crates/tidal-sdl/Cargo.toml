@@ -7,6 +7,11 @@ edition.workspace = true
 name = "tidal-webos"
 path = "src/main.rs"
 
+[features]
+default = []
+# Set by the webOS cross-build only: the TV keeps its session and settings in DB8, not in a file.
+webos = ["tidal-api/webos"]
+
 [dependencies]
 tidal-core = { path = "../tidal-core" }
 tidal-gfx = { path = "../tidal-gfx" }

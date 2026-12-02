@@ -3,6 +3,12 @@ name = "tidal-api"
 version.workspace = true
 edition.workspace = true
 
+[features]
+default = []
+# The TV's persistent store: DB8 over the platform's Luna/glib libraries (src/db8.rs). Turned on by
+# `ci/webos-build.sh`; the desktop simulator keeps its files and never opens the bus.
+webos = []
+
 [dependencies]
 tidal-core = { path = "../tidal-core" }
 serde = { version = "1", features = ["derive"] }

@@ -1,8 +1,10 @@
 # Building and running on the TV (M4)
 
 Target tested here: LG C4 (webOS 24/26 firmware line). The app has since been built, installed and run on a
-real TV; the session and the settings file do not survive a restart there, and Back in the player closes the app
-(see README, *Known issues*). Everything else below is still unverified on hardware.
+real TV. That run showed the session and the settings never coming back after a restart; the cause was where
+they were kept (see "Session and settings on the TV" below), which now goes through DB8 but is itself not
+verified on hardware yet. Back in the player still closes the app (see README, *Known issues*). Everything
+else below is still unverified on hardware.
 What *was* verified in the build sandbox: SDL-webOS cross-compiles with the NDK, and the Rust app
 cross-compiles and links for `armv7-unknown-linux-gnueabi` (see "Build status").
 
@@ -53,6 +55,30 @@ ci/webos-build.sh                     # -> dist/tidal-webos.ipk
 * **Credentials**: nothing to configure; sign-in uses the `tidlers` library's defaults (`docs/auth.md`).
 * The backend is always `tidlers`; there is no backend switch.
 
+## Session and settings on the TV (DB8)
+A packaged app has no directory it can keep a file in: the app folder is replaced when a new `.ipk` is
+installed over it (and comes back unwritable on webOS 3), `/tmp` is a tmpfs and `$HOME` does not survive a
+reboot. That is why `tidlers-session.json` and `tide-settings.json` were never there on the next launch.
+webOS's own answer for an app's small persistent state is **DB8**, the JSON database on the Luna bus, so the
+TV build keeps both there:
+
+* the Cargo feature `webos` (turned on by `ci/webos-build.sh`) builds `crates/tidal-api/src/db8.rs`;
+* kind `dev.tidalwebos.app:1`, `owner` = the app id, `private: true` (removed when the app is uninstalled),
+  with the objects `session` and `settings`, each holding the same JSON the desktop writes to its files;
+* `packaging/appinfo.json` declares `requiredPermissions` and `requiredACG` = `["database.operation"]` —
+  ACG is enforced from webOS 26 (`requiredACG`) and mandatory in 27, and without it DB8 answers
+  `-3963 db: permission denied`;
+* the bus is used through `libluna-service2` + `libglib-2.0`, opened with `dlopen` at run time, so the binary
+  keeps no `DT_NEEDED` on a firmware library and still starts if one is missing.
+
+From a Developer Mode shell (impersonating the app, as DB8 checks the owner):
+```
+luna-send -n 1 -a dev.tidalwebos.app luna://com.palm.db/get '{"ids":["session"]}'
+```
+The app logs what it found and why a write failed (`session saved to DB8`, `session found in DB8`,
+`db8 put: …`). DB8 is not a secret store: whoever can read the app's kind can read the refresh token — the
+same exposure as the 0600 file on the desktop.
+
 ## Things most likely to go wrong (in order)
 1. **Black screen / immediate exit**: the log shows why (SDL video init, GLES context, missing lib). GLES 2.0 is requested.
 2. **Keys**: OK/arrows should work as standard keys; Back needs the raw watch (`remote.rs`).
@@ -67,7 +93,7 @@ ci/webos-build.sh                     # -> dist/tidal-webos.ipk
 | SDL-webOS (NDK, `WEBOS=ON`, `BROKEN_ABI=OFF`) | builds; 1.3 MB stripped; audio drivers alsa + pulseaudio, video wayland |
 | `tidal-webos` (reqwest + rustls + aws-lc) for `armv7-unknown-linux-gnueabi` | links; needs only glibc symbols up to 2.12; 10 MB (4.3 MB ipk) |
 | `.ipk` packaging | produced; structure checked with `ar`/`tar` only |
-| Running on a TV | runs; session/settings persistence and Back-in-player fail (README, *Known issues*) |
+| Running on a TV | runs; session/settings now go to DB8 (not verified on hardware yet), Back-in-player fails (README, *Known issues*) |
 
 Needed fixes found along the way: `getauxval` shim (glibc 2.12), and the shim must be `-fPIC` (the binary is PIE).
 GitHub Actions uses rustup's prebuilt std instead of `-Z build-std`; that path was not exercised here.

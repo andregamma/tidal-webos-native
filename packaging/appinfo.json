@@ -1,6 +1,6 @@
 {
   "id": "dev.tidalwebos.app",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "vendor": "tidal-webos",
   "type": "native",
   "main": "tidal-webos",
@@ -12,6 +12,8 @@
   "iconColor": "#000000",
   "nativeLifeCycleInterfaceVersion": 2,
   "handlesRelaunch": false,
+  "requiredPermissions": ["database.operation"],
+  "requiredACG": ["database.operation"],
   "transparent": false,
   "resolution": "1920x1080",
   "screenSaverProperties": { "preferredType": 2 }

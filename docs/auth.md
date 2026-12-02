@@ -150,13 +150,33 @@ only comes back if `TIDAL_CLIENT_ID`/`TIDAL_CLIENT_SECRET` name a client whose r
 
 ## Stored data
 
-Only the refresh token and the flow that produced it, in `tidlers-session.json` (mode 0600, written with
-fsync + atomic rename and read back to verify). Desktop: `$TIDE_DATA_DIR`, else `%LOCALAPPDATA%\tidal-webos`
-(Windows) / `$XDG_DATA_HOME/tidal-webos` / `~/.local/share/tidal-webos`. TV: first writable of
-`/media/developer/tidal-webos` (survives reinstalling the app), `<app dir>/tide-data`, `$HOME/tide-data`; the
-session is copied to the other writable locations and re-created there on the next successful start.
-Logout deletes every copy. On a real TV none of these locations has kept the file across a restart yet, so every launch signs in again (README, *Known issues*); the settings file (`tide-settings.json`) has the same problem. `tide.log` (same folder as the data dir, previous run in `tide.log.old`) lists
-which copies were found/saved and why a restore failed.
+Only the refresh token and the flow that produced it.
+
+* **Desktop / simulator**: `tidlers-session.json` (mode 0600, written with fsync + atomic rename and
+  read back to verify) in `$TIDE_DATA_DIR`, else `%LOCALAPPDATA%\tidal-webos` (Windows) /
+  `$XDG_DATA_HOME/tidal-webos` / `~/.local/share/tidal-webos`.
+* **TV**: DB8, the webOS database behind `luna://com.palm.db` — object `session` in the private kind
+  `dev.tidalwebos.app:1` (`crates/tidal-api/src/db8.rs`, ACG `database.operation` in
+  `packaging/appinfo.json`). A packaged app has no directory that survives a restart: the app folder
+  is replaced when the app is installed over itself (and is unwritable on webOS 3), `/tmp` is a tmpfs
+  and `$HOME` does not persist, so a file there was only ever a copy the next boot could not read.
+  That was the "Could not save the session" message: either the write failed or it landed somewhere
+  volatile. The old paths (`/media/developer/tidal-webos`, `<app dir>/tide-data`, `$HOME/tide-data`)
+  are still tried and act as a fallback, but DB8 is read *first*, so a boot restores the copy that
+  actually survived. Off the TV these calls are compiled out (`db8::AVAILABLE`) and the files are
+  the store.
+* Settings (`tide-settings.json` off the TV, DB8 object `settings` on it) use the same stores and
+  survive logout.
+
+Logout deletes every copy, DB8 included. `tide.log` (same folder as the data dir, previous run in
+`tide.log.old`) lists which copies were found and saved, the `db8 …` errors, and why a restore failed.
+
+**The DB8 path is not verified on a TV.** It follows LG's DB8 guide and the desktop build is
+unchanged, but nothing here has run on hardware yet. If a launch still signs in again, `tide.log`
+names the cause: `-3970` = the kind is not registered (the app calls `putKind` and retries once),
+`-3963` = the app lacks `database.operation`, `no luna bus on this device` = the platform libraries
+could not be opened. DB8 is not a secret store — whoever can read the app's kind can read the token,
+which is the same exposure as the 0600 file on the desktop.
 
 The flow matters: a PKCE token must be refreshed with the PKCE client and a device-code token with the
 other one. A file written before PKCE existed has no `flow` and is read as `device`.
