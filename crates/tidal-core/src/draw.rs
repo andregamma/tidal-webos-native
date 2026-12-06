@@ -16,8 +16,9 @@ pub enum Cmd {
 /// The per-frame output of the UI.
 pub struct DrawList {
     pub cmds: Vec<Cmd>,
-    /// Images the views asked for this frame as `(key, url)`; the platform layer drains them.
-    pub requests: Vec<(u64, String)>,
+    /// Images the views asked for this frame as `(key, url, px)`; the platform layer drains them.
+    /// `px` is what the view will draw, so a loader must not hand back more pixels than that.
+    pub requests: Vec<(u64, String, u32)>,
     alpha: f32,
 }
 
@@ -60,10 +61,10 @@ impl DrawList {
         self.cmds.push(Cmd::Image { rect, key, radius, alpha: self.alpha });
     }
 
-    /// Ask the platform layer to load an image for `key`.
-    pub fn want(&mut self, key: u64, url: String) {
-        if !self.requests.iter().any(|(k, _)| *k == key) {
-            self.requests.push((key, url));
+    /// Ask the platform layer to load an image for `key`, at most `px` pixels on its longest side.
+    pub fn want(&mut self, key: u64, url: String, px: u32) {
+        if !self.requests.iter().any(|(k, _, _)| *k == key) {
+            self.requests.push((key, url, px));
         }
     }
 

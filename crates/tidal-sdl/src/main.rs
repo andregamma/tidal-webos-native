@@ -386,7 +386,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         // Hand decoded covers to the GPU (a couple per frame keeps frames smooth).
         for _ in 0..2 {
             match loader.poll() {
-                Some(tidal_img::Loaded::Ok { key, w, h, rgb }) => renderer.upload_image(key, &rgb, w, h),
+                Some(tidal_img::Loaded::Ok { key, w, h, rgb, source }) => {
+                    // Only when the image arrived larger than the card: that is the case worth seeing
+                    // in the log, because the excess pixels were the ones the GPU had to hold.
+                    if source != (w, h) {
+                        logf!("image {key:#x}: {}x{} decoded, stored {w}x{h}", source.0, source.1);
+                    }
+                    renderer.upload_image(key, &rgb, w, h)
+                }
                 Some(tidal_img::Loaded::Failed { key, why }) => {
                     logf!("image {key:#x} failed: {why}");
                     renderer.mark_failed(key);
@@ -406,9 +413,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
         list.clear();
         app.view(&mut list, &renderer, &renderer);
-        for (key, url) in list.requests.drain(..) {
+        for (key, url, px) in list.requests.drain(..) {
             if renderer.mark_pending(key) {
-                loader.request(key, url);
+                loader.request(key, url, px);
             }
         }
         if hud {

@@ -93,7 +93,7 @@ pub fn cover(out: &mut DrawList, cx: &Cx, rect: Rect, seed: u64, art_tpl: Option
     match cx.images.state(key) {
         ImgState::Ready => out.image(rect, key, radius),
         ImgState::Missing => {
-            out.want(key, tpl.replace("{px}", &px.to_string()));
+            out.want(key, tpl.replace("{px}", &px.to_string()), px);
             art(out, rect, seed, radius);
         }
         ImgState::Pending | ImgState::Failed => art(out, rect, seed, radius),
@@ -131,6 +131,7 @@ mod tests {
         cover(&mut out, &cx, Rect::new(0.0, 0.0, 320.0, 320.0), 1, Some("https://x/{px}x{px}.jpg"), 320, 0.0);
         assert_eq!(out.requests.len(), 1);
         assert!(out.requests[0].1.ends_with("640x640.jpg"), "{:?}", out.requests);
+        assert_eq!(out.requests[0].2, 640, "the loader is capped at what the view draws");
     }
 
     #[test]
