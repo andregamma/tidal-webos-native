@@ -189,7 +189,10 @@ impl Renderer {
     pub fn set_drawable_size(&mut self, pw: u32, ph: u32) {
         self.phys = (pw, ph);
         self.scale = (pw as f32 / self.logical.0).min(ph as f32 / self.logical.1);
-        let (w, h) = ((self.logical.0 * self.scale) as i32, (self.logical.1 * self.scale) as i32);
+        // Rounded, not truncated: the shader maps `logical` onto exactly this viewport, so one pixel
+        // less would sample the atlas at a density the glyphs were not rasterised at (soft edges at
+        // fractional scales such as 1280/1920).
+        let (w, h) = ((self.logical.0 * self.scale).round() as i32, (self.logical.1 * self.scale).round() as i32);
         self.vp = ((pw as i32 - w) / 2, (ph as i32 - h) / 2, w, h);
         self.adv_cache.borrow_mut().clear();
         self.resize_atlas(if self.scale >= 1.5 { ATLAS_PX_4K } else { ATLAS_PX });

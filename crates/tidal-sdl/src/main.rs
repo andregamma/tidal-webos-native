@@ -230,7 +230,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let saved_quality = tidal_core::quality::Quality::parse(&saved.audio_quality).unwrap_or_default();
     logf!("language: {}, audio quality: {}", saved.locale, saved_quality.label());
     let shot = opts.screenshot.is_some();
-    let (win_w, win_h) = opts.size.unwrap_or(if shot { (1920, 1080) } else { (1280, 720) });
+    // On the TV the window is the design canvas itself: webOS draws app graphics at 1080p and the
+    // display engine scales that plane to the panel, 4K included, so the platform is the upscaler.
+    // The desktop keeps 720p (a resizable window there, not a screen) unless `--size` says otherwise.
+    let (win_w, win_h) = opts.size.unwrap_or(if shot || on_tv { (1920, 1080) } else { (1280, 720) });
 
     // webOS keeps the remote's Back key for itself unless the app asks for it, and then the TV shows
     // its own "close the app?" popup on the first Back press, on whatever screen is open — that popup
@@ -263,7 +266,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     upload_logo(&mut renderer, LOGO_ICON_KEY, LOGO_ICON, "icon");
     let (pw, ph) = window.drawable_size();
     renderer.set_drawable_size(pw, ph);
-    // What the TV actually gave us: the line to compare when 4K is enabled in `appinfo.json`.
+    // What the platform gave us, for the record: at 1920x1080 the UI is drawn at its design size and
+    // the TV scales it; a larger drawable means the TV handed over a bigger plane and glyphs follow it.
     logf!("renderer: {pw}x{ph} drawable, scale {:.2}, atlas {}", renderer.scale(), renderer.atlas_size());
 
     let theme = Theme::load(&opts.theme).unwrap_or_else(|e| {
