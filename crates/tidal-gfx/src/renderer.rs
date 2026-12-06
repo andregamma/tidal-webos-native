@@ -103,6 +103,13 @@ pub struct Renderer {
     vp: (i32, i32, i32, i32),
     clip: Option<Rect>,
     pub draw_calls: u32,
+    /// Counters for the `perf:` line the platform layer writes once a second, reset every frame.
+    pub atlas_uploads: u32,
+    pub atlas_kib: usize,
+    pub glyphs: u32,
+    pub images_drawn: u32,
+    /// Scratch buffer for partial atlas uploads (GLES2 has no `UNPACK_ROW_LENGTH`).
+    staging: Vec<u8>,
     images: HashMap<u64, GpuImage>,
     pending: HashSet<u64>,
     failed: HashSet<u64>,
@@ -162,12 +169,16 @@ impl Renderer {
                 vp: (0, 0, logical.0 as i32, logical.1 as i32),
                 clip: None,
                 draw_calls: 0,
+                atlas_uploads: 0,
+                atlas_kib: 0,
+                glyphs: 0,
+                images_drawn: 0,
+                staging: Vec::new(),
                 images: HashMap::new(),
                 pending: HashSet::new(),
                 failed: HashSet::new(),
                 frame: 0,
             };
-            r.atlas.dirty = false;
             r.set_drawable_size(r.phys.0, r.phys.1);
             Ok(r)
         }
@@ -215,7 +226,6 @@ impl Renderer {
         let old = std::mem::replace(&mut self.tex, tex);
         unsafe { self.gl.delete_texture(old) };
         self.atlas = atlas;
-        self.atlas.dirty = false;
     }
 
     pub fn scale(&self) -> f32 {
@@ -259,6 +269,10 @@ impl Renderer {
         self.verts.clear();
         self.clip = None;
         self.draw_calls = 0;
+        self.atlas_uploads = 0;
+        self.atlas_kib = 0;
+        self.atlas.rasterised = 0;
+        self.images_drawn = 0;
         unsafe {
             let gl = &self.gl;
             gl.disable(glow::SCISSOR_TEST);
@@ -294,6 +308,8 @@ impl Renderer {
             }
         }
         self.flush();
+        // What this frame cost, for the platform layer's per-second `perf:` line.
+        self.glyphs = std::mem::take(&mut self.atlas.rasterised);
     }
 
     fn apply_scissor(&self) {
@@ -318,22 +334,10 @@ impl Renderer {
         if self.verts.is_empty() {
             return;
         }
+        // The glyphs this batch needs go up first: the draw below samples the atlas.
+        self.upload_atlas();
         unsafe {
             let gl = &self.gl;
-            if self.atlas.dirty {
-                gl.tex_sub_image_2d(
-                    glow::TEXTURE_2D,
-                    0,
-                    0,
-                    0,
-                    self.atlas.size as i32,
-                    self.atlas.size as i32,
-                    glow::ALPHA,
-                    glow::UNSIGNED_BYTE,
-                    glow::PixelUnpackData::Slice(&self.atlas.pixels),
-                );
-                self.atlas.dirty = false;
-            }
             let bytes = std::slice::from_raw_parts(self.verts.as_ptr() as *const u8, self.verts.len() * 4);
             gl.bind_buffer(glow::ARRAY_BUFFER, Some(self.vbo));
             gl.buffer_data_u8_slice(glow::ARRAY_BUFFER, bytes, glow::STREAM_DRAW);
@@ -346,6 +350,35 @@ impl Renderer {
         }
         self.draw_calls += 1;
         self.verts.clear();
+    }
+
+    /// Send only the text region that changed since the last upload. Text is rasterised while the
+    /// command list is walked, so a frame that breaks the batch many times (one break per cover)
+    /// used to re-send the whole atlas at every break; on a TV that is the frame's whole budget.
+    fn upload_atlas(&mut self) {
+        let Some((x, y, w, h)) = self.atlas.dirty.take() else { return };
+        let size = self.atlas.size;
+        let staging = &mut self.staging;
+        staging.clear();
+        for row in y..y + h {
+            let start = (row * size + x) as usize;
+            staging.extend_from_slice(&self.atlas.pixels[start..start + w as usize]);
+        }
+        unsafe {
+            self.gl.tex_sub_image_2d(
+                glow::TEXTURE_2D,
+                0,
+                x as i32,
+                y as i32,
+                w as i32,
+                h as i32,
+                glow::ALPHA,
+                glow::UNSIGNED_BYTE,
+                glow::PixelUnpackData::Slice(staging),
+            );
+        }
+        self.atlas_uploads += 1;
+        self.atlas_kib += staging.len().div_ceil(1024);
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -381,6 +414,7 @@ impl Renderer {
             }
             None => return,
         };
+        self.images_drawn += 1;
         self.flush();
         unsafe {
             self.gl.bind_texture(glow::TEXTURE_2D, Some(tex));

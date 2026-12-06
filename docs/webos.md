@@ -55,8 +55,16 @@ ci/webos-build.sh                     # -> dist/tidal-webos.ipk
   Known from SDL-webOS: Back = 482, Home = 384, Exit = 505, Red = 486; Play/Stop/Prev/Next arrive as the
   standard audio keys; Rew/FF = 285/286.
 * **Log**: `/media/developer/tidal-webos/tide.log` (the previous run is `tide.log.old`; falls back to `<app dir>/tide-data`, see `docs/auth.md`). Fetch with
-  `ares-pull --device tv /media/developer/tidal-webos/tide.log .`. It records the SDL video/audio driver chosen,
-  panics and errors.
+  `ares-pull --device tv /media/developer/tidal-webos/tide.log .`; a run that cannot write the data dir puts it
+  in `/tmp/dev.tidalwebos.app/tide.log` instead. It records which store served the run (`store: …`), the SDL
+  video/audio driver chosen, panics and errors. On the TV the same lines are **also** written to
+  `/tmp/dev.tidalwebos.app/tide.log` — the data dir lives inside the app folder, which Developer Mode cannot
+  pull from, so that copy is the one to fetch: `ares-pull --device tv /tmp/dev.tidalwebos.app/tide.log .`.
+  A frame over 400 ms is logged there as `frame: … ms (input …, update …, draw …, gl …)`, which is where to
+  look when the app stops answering for a while. Once a second there is also a
+  `perf: N fps, worst frame … ms; N draws, atlas N uploads/N KiB, N glyphs, N covers` line: the worst
+  frame of that second and what the frame was made of, so a slow `gl` phase can be told apart from a
+  slow `input`/`update` one.
 * **Credentials**: nothing to configure; sign-in uses the `tidlers` library's defaults (`docs/auth.md`).
 * The backend is always `tidlers`; there is no backend switch.
 

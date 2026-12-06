@@ -16,9 +16,14 @@ pub struct Glyph {
 pub struct Atlas {
     pub size: u32,
     pub pixels: Vec<u8>,
-    pub dirty: bool,
+    /// Region written since the last upload, as `(x, y, w, h)`: `None` = nothing new. The renderer
+    /// uploads only this, because re-sending the whole atlas for every batch break is what made the
+    /// TV spend its frame time in `glTexSubImage2D`.
+    pub dirty: Option<(u32, u32, u32, u32)>,
     /// Set when it ran out of space; the renderer resets between frames.
     pub full: bool,
+    /// Glyphs rasterised since the renderer last read the counter (for the `perf:` log).
+    pub rasterised: u32,
     /// Key: (char, physical px, font slot 0 = UI font / 1 = symbol fallback).
     glyphs: HashMap<(char, u16, u8), Glyph>,
     x: u32,
@@ -31,8 +36,10 @@ impl Atlas {
         Self {
             size,
             pixels: vec![0; (size * size) as usize],
-            dirty: true,
+            // The renderer creates the texture from these pixels, so nothing is pending here.
+            dirty: None,
             full: false,
+            rasterised: 0,
             glyphs: HashMap::new(),
             x: 0,
             y: 0,
@@ -47,7 +54,19 @@ impl Atlas {
         self.y = 0;
         self.row_h = 0;
         self.full = false;
-        self.dirty = true;
+        self.dirty = Some((0, 0, self.size, self.size));
+    }
+
+    /// Extend the pending upload region to cover `(x, y, w, h)`.
+    fn touch(&mut self, x: u32, y: u32, w: u32, h: u32) {
+        self.dirty = Some(match self.dirty {
+            None => (x, y, w, h),
+            Some((dx, dy, dw, dh)) => {
+                let x0 = dx.min(x);
+                let y0 = dy.min(y);
+                (x0, y0, (dx + dw).max(x + w) - x0, (dy + dh).max(y + h) - y0)
+            }
+        });
     }
 
     /// Rasterise on first use. Returns `None` only if the atlas is full.
@@ -83,9 +102,10 @@ impl Atlas {
                 (self.x + 1 + w) as f32 / s,
                 (self.y + 1 + h) as f32 / s,
             ];
+            self.touch(self.x, self.y, cw, ch_);
             self.x += cw;
             self.row_h = self.row_h.max(ch_);
-            self.dirty = true;
+            self.rasterised += 1;
         }
         self.glyphs.insert((ch, px, slot), g);
         Some(g)

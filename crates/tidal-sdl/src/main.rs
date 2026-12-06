@@ -297,12 +297,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // On the TV the HUD (fps + last key code) starts on; the red button toggles it.
     let mut hud = opts.hud || on_tv;
     let (mut last, mut fps_t, mut fps_n, mut fps) = (Instant::now(), Instant::now(), 0u32, 0.0f32);
+    // Slowest frame phase of the last second, `(name, ms)`: what "the app froze" has to be measured
+    // to be diagnosed, and on the TV the HUD is the only readout that does not need the log.
+    let mut slowest = ("input", 0.0f32);
+    // Worst complete frame of the last second (the `perf:` line below reports it).
+    let mut max_frame_ms = 0.0f32;
     let mut frame = 0u32;
     let mut theme_poll = 0.0f32;
     let key_start = 40u32; // frames to wait for the first responses before scripted keys
     let total_frames = opts.frames.unwrap_or(key_start + opts.keys.len() as u32 * 10 + 70);
 
     'main: loop {
+        let t_input = Instant::now();
         let mut keys: Vec<Key> = Vec::new();
         for e in events.poll_iter() {
             match e {
@@ -344,6 +350,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         if remote::take_hud_toggles() % 2 == 1 {
             hud = !hud;
         }
+        let ms_input = t_input.elapsed().as_secs_f32() * 1000.0;
+        let t_update = Instant::now();
 
         let now = Instant::now();
         let dt = if shot { 1.0 / 60.0 } else { (now - last).as_secs_f32().min(0.05) };
@@ -355,9 +363,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         }
 
-        // Live theme reload.
+        // Live theme reload. Not on the TV: the theme is baked into the package and nobody edits it
+        // there, so the stat every half second only put a file operation on the frame thread.
         theme_poll += dt;
-        if theme_poll > 0.5 {
+        if !on_tv && theme_poll > 0.5 {
             theme_poll = 0.0;
             let stamp = mtime(&opts.theme);
             if stamp != theme_stamp {
@@ -390,6 +399,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             logf!("quit requested by the app (Back on the root screen)");
             break;
         }
+        let ms_update = t_update.elapsed().as_secs_f32() * 1000.0;
+        let t_draw = Instant::now();
 
         list.clear();
         app.view(&mut list, &renderer, &renderer);
@@ -401,9 +412,38 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         if hud {
             let t = &app.theme;
             let sc = remote::LAST_SCANCODE.load(std::sync::atomic::Ordering::Relaxed);
-            list.text(W - 470.0, 16.0, 22.0, t.accent, &format!("{fps:.0} fps  {} calls  key {sc}", renderer.draw_calls));
+            list.text(
+                W - 780.0,
+                16.0,
+                22.0,
+                t.accent,
+                &format!(
+                    "{fps:.0} fps  {} calls  key {sc}  slow {} {:.0}ms",
+                    renderer.draw_calls, slowest.0, slowest.1
+                ),
+            );
         }
+        let ms_draw = t_draw.elapsed().as_secs_f32() * 1000.0;
+        let t_gl = Instant::now();
         renderer.render(&list, app.theme.bg);
+        let ms_gl = t_gl.elapsed().as_secs_f32() * 1000.0;
+        // A frame that takes a large part of a second is what a frozen app looks like from the sofa:
+        // it goes to the log with the breakdown, and the HUD keeps the worst phase of the last second.
+        let slow = [("input", ms_input), ("update", ms_update), ("draw", ms_draw), ("gl", ms_gl)]
+            .into_iter()
+            .fold(("input", 0.0f32), |a, b| if b.1 > a.1 { b } else { a });
+        if slow.1 > slowest.1 {
+            slowest = slow;
+        }
+        let frame_ms = ms_input + ms_update + ms_draw + ms_gl;
+        max_frame_ms = max_frame_ms.max(frame_ms);
+        if frame_ms >= 400.0 {
+            logf!(
+                "frame: {frame_ms:.0} ms (input {ms_input:.0}, update {ms_update:.0}, draw {ms_draw:.0}, gl {ms_gl:.0}; {} keys, {} draws)",
+                keys.len(),
+                renderer.draw_calls
+            );
+        }
 
         frame += 1;
         if shot {
@@ -424,6 +464,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             if opts.hud || hud {
                 println!("{fps:.1} fps");
             }
+            // The HUD names the phase a slow frame went to; this says what that phase was doing
+            // (draw calls, glyph uploads, covers). One line a second is cheap enough to leave on.
+            logf!(
+                "perf: {fps:.1} fps, worst frame {max_frame_ms:.0} ms; {} draws, atlas {} uploads/{} KiB, {} glyphs, {} covers",
+                renderer.draw_calls,
+                renderer.atlas_uploads,
+                renderer.atlas_kib,
+                renderer.glyphs,
+                renderer.images_drawn
+            );
+            max_frame_ms = 0.0;
+            slowest = ("input", 0.0);
             fps_n = 0;
             fps_t = Instant::now();
         }
