@@ -5,6 +5,10 @@
 //! An SDL *event watch* sees the raw event instead. This relies on the SDL being built with
 //! upstream's struct layout (`SDL_WEBOS_BROKEN_ABI=OFF`), which is why the TV build bundles its own SDL.
 //! Values below are from webosbrew/SDL-webOS `include/SDL_scancode.h`.
+//!
+//! This only sees the remote's Back because `main` claims the key first, with the
+//! `SDL_WEBOS_ACCESS_POLICY_KEYS_BACK` hint set before `SDL_Init`: without it webOS keeps Back for
+//! itself and opens its own "close the app?" popup on the first press, on any screen.
 
 use std::{
     os::raw::{c_int, c_void},

@@ -232,6 +232,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let shot = opts.screenshot.is_some();
     let (win_w, win_h) = opts.size.unwrap_or(if shot { (1920, 1080) } else { (1280, 720) });
 
+    // webOS keeps the remote's Back key for itself unless the app asks for it, and then the TV shows
+    // its own "close the app?" popup on the first Back press, on whatever screen is open — that popup
+    // is the platform's, so no amount of in-app Back handling can prevent it. Claiming the key makes
+    // it arrive as scancode 482 (see `remote.rs`) and the app decides what Back does. Both hints are
+    // plain strings that a firmware without them simply ignores. Order matters: before `SDL_Init`.
+    if cfg!(feature = "webos") {
+        let claimed = sdl2::hint::set("SDL_WEBOS_ACCESS_POLICY_KEYS_BACK", "true");
+        logf!("webos: claimed the remote's Back key (hint accepted: {claimed})");
+    }
     let sdl = sdl2::init()?;
     let video = sdl.video()?;
     remote::install();
@@ -297,7 +306,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let mut keys: Vec<Key> = Vec::new();
         for e in events.poll_iter() {
             match e {
-                Event::Quit { .. } => break 'main,
+                // webOS has no window to close: the remote's Back (the platform's close
+                // request) arrives as SDL_QUIT. Quitting here skipped the screen's own Back
+                // handling — in the player it closed the app instead of returning to the page
+                // underneath. On the TV it is a Back press; the app still exits once Back runs
+                // out of screens (player → page → sidebar → quit).
+                Event::Quit { .. } => {
+                    if cfg!(feature = "webos") {
+                        logf!("platform close request: treated as Back");
+                        keys.push(Key::Back);
+                    } else {
+                        break 'main;
+                    }
+                }
                 Event::Window { win_event: WindowEvent::SizeChanged(..), .. } => {
                     let (w, h) = window.drawable_size();
                     renderer.set_drawable_size(w, h);

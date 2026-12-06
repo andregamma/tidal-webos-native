@@ -170,6 +170,8 @@ impl PlayerScreen {
                 let d = if k == Key::Down { 1.0 } else { -1.0 };
                 self.lyric_scroll.set((self.lyric_scroll.target + d).clamp(0.0, (n - 6.0).max(0.0)));
             }
+            // Back only leaves the player: on the desktop the key, on the TV the platform's close
+            // request (see `tidal-sdl/src/main.rs`). `App` maps it to the page it came from.
             Key::Back => return Action::Back,
             // Straight to Settings, on the quality field.
             Key::Quality => return Action::OpenQuality,

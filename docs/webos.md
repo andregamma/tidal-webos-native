@@ -2,9 +2,14 @@
 
 Target tested here: LG C4 (webOS 24/26 firmware line). The app has since been built, installed and run on a
 real TV. That run showed the session and the settings never coming back after a restart; the cause was where
-they were kept (see "Session and settings on the TV" below), which now goes through DB8 but is itself not
-verified on hardware yet. Back in the player still closes the app (see README, *Known issues*). Everything
-else below is still unverified on hardware.
+they were kept (see "Session and settings on the TV" below). With DB8 plus the packaged `.tide-state` folder
+both now survive a restart — confirmed on a real TV installed through webOS Dev Manager in Developer Mode,
+where the `store: …` line of `tide.log` says which of the two stores served the run. Back is fixed and
+confirmed on a real TV: the build claims the key with the `SDL_WEBOS_ACCESS_POLICY_KEYS_BACK` hint before
+`SDL_Init` (without it webOS keeps Back for itself and opens its own exit popup on the first press), treats a
+platform close request (`SDL_QUIT`) as a Back press, and asks before it closes (the app's own confirmation on
+the sidebar — the platform's popup is a web-app API, `webOS.platformBack()`). Everything else below is still
+unverified on hardware.
 What *was* verified in the build sandbox: SDL-webOS cross-compiles with the NDK, and the Rust app
 cross-compiles and links for `armv7-unknown-linux-gnueabi` (see "Build status").
 
@@ -89,7 +94,13 @@ same exposure as the 0600 file on the desktop.
 
 ## Things most likely to go wrong (in order)
 1. **Black screen / immediate exit**: the log shows why (SDL video init, GLES context, missing lib). GLES 2.0 is requested.
-2. **Keys**: OK/arrows should work as standard keys; Back needs the raw watch (`remote.rs`).
+2. **Keys**: OK/arrows should work as standard keys. Back needs two things: the
+   `SDL_WEBOS_ACCESS_POLICY_KEYS_BACK` hint set before `SDL_Init` — otherwise the TV keeps the key for
+   itself and opens its own exit popup on the first press, whatever screen is open — and the raw watch
+   in `remote.rs` for scancode 482. A platform close request (`SDL_QUIT`) is still treated as a Back
+   press on the TV build (desktop: it exits), logged as `platform close request: treated as Back`.
+   On the sidebar, Back opens the app's own "Fechar o aplicativo?" question; Back there cancels it.
+   The HUD also shows `slow <phase> <ms>`: the worst frame phase of the last second.
 3. **No sound**: look for `audio: using driver ...` in the log; set `SDL_AUDIODRIVER` if SDL picked the wrong one.
 4. **Out of memory** on long lossless tracks (the stream is held in RAM; `requiredMemory` in appinfo is a guess).
 5. **`tidlers` / TLS**: `aws-lc` or glibc-2.12 symbol problems (more shims like `getauxval` may be needed),
@@ -101,7 +112,7 @@ same exposure as the 0600 file on the desktop.
 | SDL-webOS (NDK, `WEBOS=ON`, `BROKEN_ABI=OFF`) | builds; 1.3 MB stripped; audio drivers alsa + pulseaudio, video wayland |
 | `tidal-webos` (reqwest + rustls + aws-lc) for `armv7-unknown-linux-gnueabi` | links; needs only glibc symbols up to 2.12; 10 MB (4.3 MB ipk) |
 | `.ipk` packaging | produced; structure checked with `ar`/`tar` only |
-| Running on a TV | runs; session/settings now go to DB8 (not verified on hardware yet), Back-in-player fails (README, *Known issues*) |
+| Running on a TV | runs; session/settings persist and Back-in-player goes back a screen (both confirmed on a real TV, Developer Mode + webOS Dev Manager) |
 
 Needed fixes found along the way: `getauxval` shim (glibc 2.12), and the shim must be `-fPIC` (the binary is PIE).
 GitHub Actions uses rustup's prebuilt std instead of `-Z build-std`; that path was not exercised here.
