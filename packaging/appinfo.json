@@ -1,6 +1,6 @@
 {
   "id": "dev.tidalwebos.app",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "vendor": "tidal-webos",
   "type": "native",
   "main": "tidal-webos",
