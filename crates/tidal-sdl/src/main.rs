@@ -188,15 +188,21 @@ fn writable_dir(dir: &Path) -> bool {
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let opts = parse_args();
 
-    // On the TV the app directory is the only place we know is writable; elsewhere keep the
-    // XDG-style default so existing config files keep working.
+    // Where state may be written. Off the TV the XDG-style default is kept so existing files keep
+    // working. On the TV a packaged app cannot write its own directory at all, so the first candidate
+    // is the folder the package itself carries: `packaging/mkipk.py` installs `.tide-state` with mode
+    // 1777, which is what lets the jailed app write there, and it keeps its files through an update.
+    // Each candidate is probed with a real file write, not just a `mkdir`.
     let on_tv = cfg!(target_arch = "arm");
     if on_tv && std::env::var_os("TIDE_DATA_DIR").is_none() {
-        // Prefer /media/developer (survives reinstalling the app); take the first directory we can
-        // really write a file in, not just create.
-        let mut candidates = vec![std::path::PathBuf::from("/media/developer/tidal-webos")];
-        if let Some(d) = std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.join("tide-data"))) {
-            candidates.push(d);
+        let exe_dir = std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.to_path_buf()));
+        let mut candidates = Vec::new();
+        if let Some(dir) = &exe_dir {
+            candidates.push(dir.join(".tide-state"));
+        }
+        candidates.push(std::path::PathBuf::from("/media/developer/tidal-webos"));
+        if let Some(dir) = &exe_dir {
+            candidates.push(dir.join("tide-data"));
         }
         candidates.push(std::path::Path::new(&std::env::var_os("HOME").unwrap_or_default()).join("tide-data"));
         if let Some(dir) = candidates.iter().find(|d| writable_dir(d)) {
@@ -204,9 +210,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
     let log_dir = tidal_api::paths::data_dir();
-    log::init(&log_dir);
+    // A run that cannot keep its state still has to explain itself: `/tmp` is always writable on the
+    // TV (tmpfs, so it survives until the next boot, which is enough to pull the log).
+    let tmp_log_dir = env::temp_dir().join(tidal_api::db8::APP_ID);
+    log::init(&[log_dir.clone(), tmp_log_dir]);
     tidal_api::diag::set_sink(log::line);
     logf!("tidal-webos {} starting (tv build: {on_tv}, data dir: {})", env!("CARGO_PKG_VERSION"), log_dir.display());
+    // Whether the file store can actually be written is the other half of the answer to "why is my
+    // session gone": this line says it instead of leaving it to be guessed.
+    logf!(
+        "store: files in {} (writable: {}), db8: {}",
+        log_dir.display(),
+        writable_dir(&log_dir),
+        tidal_api::db8::status()
+    );
     // Saved app settings (language). The backend reads the same file on its own thread; the core does
     // no I/O, so it is handed the value here.
     let saved = tidal_api::settings::Settings::load();

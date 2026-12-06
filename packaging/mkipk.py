@@ -36,8 +36,13 @@ def png(size, bg=(11, 13, 18), fg=(46, 230, 208)):
             + chunk(b"IDAT", zlib.compress(raw, 9)) + chunk(b"IEND", b""))
 
 
-def targz(entries):
-    """entries: list of (name, bytes, mode). Deterministic ownership/mtime."""
+def targz(entries, dir_modes=None):
+    """entries: list of (name, bytes, mode); dir_modes: {dir: mode}.
+
+    Deterministic ownership/mtime. A directory listed in `dir_modes` is packaged even when no entry
+    lives under it, which is how the app gets a writable state folder (`data`).
+    """
+    dir_modes = dir_modes or {}
     raw = io.BytesIO()
     with tarfile.open(fileobj=raw, mode="w", format=tarfile.GNU_FORMAT) as tf:
         dirs = set()
@@ -45,9 +50,9 @@ def targz(entries):
             parts = name.split("/")
             for i in range(2, len(parts)):  # skip "." and top-level
                 dirs.add("/".join(parts[:i]))
-        for d in sorted(dirs | {"."}):
+        for d in sorted(dirs | set(dir_modes) | {"."}):
             ti = tarfile.TarInfo(d)
-            ti.type, ti.mode, ti.mtime, ti.uid, ti.gid = tarfile.DIRTYPE, 0o755, EPOCH, 0, 0
+            ti.type, ti.mode, ti.mtime, ti.uid, ti.gid = tarfile.DIRTYPE, dir_modes.get(d, 0o755), EPOCH, 0, 0
             tf.addfile(ti)
         for name, blob, mode in entries:
             ti = tarfile.TarInfo(name)
@@ -96,6 +101,10 @@ def main():
     pkginfo = {"app": app_id, "id": app_id, "loc_name": app["title"], "package_format_version": 2,
                "vendor": app["vendor"], "version": app["version"]}
     data.append((f"./usr/palm/packages/{app_id}/packageinfo.json", json.dumps(pkginfo, indent=4).encode() + b"\n", 0o644))
+    # The app's own writable folder. A packaged webOS app cannot write the app directory (it belongs
+    # to another user), but a world-writable directory shipped inside it is the one place the jail
+    # allows, and its files stay across an install over the app (`tidal_api::paths`).
+    state_dir = f"{base}/.tide-state"
 
     kib = (sum(len(b) for _, b, _ in data) + 1023) // 1024
     control = "\n".join([
@@ -105,7 +114,7 @@ def main():
         "webOS-Package-Format-Version: 2", "webOS-Packager-Version: tide-mkipk/1", ""]).encode()
     write_ar(a.out, [("debian-binary", b"2.0\n"),
                      ("control.tar.gz", targz([("./control", control, 0o644)])),
-                     ("data.tar.gz", targz(data))])
+                     ("data.tar.gz", targz(data, {state_dir: 0o1777}))])
     print(f"wrote {a.out} ({kib} KiB installed)")
 
 

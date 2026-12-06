@@ -69,7 +69,15 @@ TV build keeps both there:
   ACG is enforced from webOS 26 (`requiredACG`) and mandatory in 27, and without it DB8 answers
   `-3963 db: permission denied`;
 * the bus is used through `libluna-service2` + `libglib-2.0`, opened with `dlopen` at run time, so the binary
-  keeps no `DT_NEEDED` on a firmware library and still starts if one is missing.
+  keeps no `DT_NEEDED` on a firmware library and still starts if one is missing;
+* the file fallback is the folder the package carries: `packaging/mkipk.py` installs `<app>/.tide-state`
+  with mode 1777 — the one place a jailed app may write — and its files stay across an install over the
+  app. `tidal-sdl` probes each candidate with a real file write and points `TIDE_DATA_DIR` at the first
+  that works (`.tide-state`, `/media/developer/tidal-webos`, `<app dir>/tide-data`, `$HOME/tide-data`);
+* the log follows the data dir and falls back to `/tmp/dev.tidalwebos.app/tide.log`, so a run that cannot
+  keep anything still says what it tried: `log: writing …`, then
+  `store: files in … and db8: available` or `db8: unavailable: <reason>` (missing library, missing symbol,
+  `LSRegister…` refused). `ares-pull --device tv /tmp/dev.tidalwebos.app/tide.log .` gets it.
 
 From a Developer Mode shell (impersonating the app, as DB8 checks the owner):
 ```

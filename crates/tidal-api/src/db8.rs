@@ -42,6 +42,8 @@ mod tv {
         ffi::{c_char, c_int, c_ulong, c_void, CStr, CString},
         ptr,
         sync::{Mutex, OnceLock},
+        thread,
+        time::Duration,
     };
 
     /// Deadline for one round trip. A Luna call is local IPC; anything near this means the bus or the
@@ -75,6 +77,7 @@ mod tv {
     /// The functions this needs, resolved from the firmware's libraries.
     struct Api {
         ls_register: unsafe extern "C" fn(*const c_char, *mut *mut Handle, *mut LsError) -> bool,
+        ls_register_app: unsafe extern "C" fn(*const c_char, *const c_char, *mut *mut Handle, *mut LsError) -> bool,
         ls_unregister: unsafe extern "C" fn(*mut Handle, *mut LsError) -> bool,
         ls_error_init: unsafe extern "C" fn(*mut LsError) -> bool,
         ls_error_free: unsafe extern "C" fn(*mut LsError),
@@ -105,37 +108,61 @@ mod tv {
         payload: Option<String>,
     }
 
+    /// Why the store is not usable, for the log (see [`status`]).
+    static REASON: OnceLock<String> = OnceLock::new();
+
+    /// One line for `tide.log`: whether DB8 can be reached at all, and why not.
+    pub fn status() -> String {
+        if api().is_some() {
+            return "available (luna://com.palm.db)".to_string();
+        }
+        format!("unavailable: {}", REASON.get().map(String::as_str).unwrap_or("not resolved"))
+    }
+
     /// The libraries, opened once.
     fn api() -> Option<&'static Api> {
         static API: OnceLock<Option<Api>> = OnceLock::new();
-        API.get_or_init(resolve).as_ref()
+        API.get_or_init(|| match resolve() {
+            Ok(api) => Some(api),
+            Err(why) => {
+                diag::log(&format!("db8: {why}"));
+                let _ = REASON.set(why);
+                None
+            }
+        })
+        .as_ref()
     }
 
-    fn resolve() -> Option<Api> {
+    fn resolve() -> Result<Api, String> {
         // By name, with fallbacks: the soname is a firmware detail, and a build that cannot find them
         // has no store instead of no app.
         let ls = ["libluna-service2.so.2", "libluna-service2.so.0", "libluna-service2.so"]
             .iter()
-            .find_map(|name| open(name))?;
-        let glib = ["libglib-2.0.so.0", "libglib-2.0.so"].iter().find_map(|name| open(name))?;
+            .find_map(|name| open(name))
+            .ok_or("libluna-service2 is not on this firmware")?;
+        let glib = ["libglib-2.0.so.0", "libglib-2.0.so"]
+            .iter()
+            .find_map(|name| open(name))
+            .ok_or("libglib-2.0 is not on this firmware")?;
         // SAFETY: every name is a function of the library it is looked up in, with the signature the
         // field declares.
         unsafe {
-            Some(Api {
-                ls_register: sym(ls, "LSRegister")?,
-                ls_unregister: sym(ls, "LSUnregister")?,
-                ls_error_init: sym(ls, "LSErrorInit")?,
-                ls_error_free: sym(ls, "LSErrorFree")?,
-                ls_gmain_attach: sym(ls, "LSGmainAttach")?,
-                ls_call_one_reply: sym(ls, "LSCallOneReply")?,
-                ls_call_set_timeout: sym(ls, "LSCallSetTimeout")?,
-                ls_payload: sym(ls, "LSMessageGetPayload")?,
-                loop_new: sym(glib, "g_main_loop_new")?,
-                loop_run: sym(glib, "g_main_loop_run")?,
-                loop_quit: sym(glib, "g_main_loop_quit")?,
-                loop_unref: sym(glib, "g_main_loop_unref")?,
-                timeout_add: sym(glib, "g_timeout_add_seconds")?,
-                source_remove: sym(glib, "g_source_remove")?,
+            Ok(Api {
+                ls_register: need(ls, "LSRegister")?,
+                ls_register_app: need(ls, "LSRegisterApplicationService")?,
+                ls_unregister: need(ls, "LSUnregister")?,
+                ls_error_init: need(ls, "LSErrorInit")?,
+                ls_error_free: need(ls, "LSErrorFree")?,
+                ls_gmain_attach: need(ls, "LSGmainAttach")?,
+                ls_call_one_reply: need(ls, "LSCallOneReply")?,
+                ls_call_set_timeout: need(ls, "LSCallSetTimeout")?,
+                ls_payload: need(ls, "LSMessageGetPayload")?,
+                loop_new: need(glib, "g_main_loop_new")?,
+                loop_run: need(glib, "g_main_loop_run")?,
+                loop_quit: need(glib, "g_main_loop_quit")?,
+                loop_unref: need(glib, "g_main_loop_unref")?,
+                timeout_add: need(glib, "g_timeout_add_seconds")?,
+                source_remove: need(glib, "g_source_remove")?,
             })
         }
     }
@@ -166,8 +193,26 @@ mod tv {
         Some(unsafe { std::mem::transmute_copy::<*mut c_void, F>(&symbol) })
     }
 
-    /// One synchronous Luna round trip: the reply (or a "no reply" error).
+    unsafe fn need<F: Copy>(library: *mut c_void, name: &str) -> Result<F, String> {
+        // SAFETY: the caller names a symbol whose C signature is `F`.
+        unsafe { sym(library, name) }
+            .ok_or_else(|| format!("{name} is not exported by the bus library"))
+    }
+
+    /// One Luna round trip, retried once: the bus can still be coming up when the app saves right
+    /// after signing in, and a save that fails is a sign-in that does not survive the night.
     fn call(uri: &str, payload: &str) -> Result<String, String> {
+        match try_call(uri, payload) {
+            Ok(reply) => Ok(reply),
+            Err(first) => {
+                thread::sleep(Duration::from_millis(700));
+                try_call(uri, payload).map_err(|second| format!("{first}; retry: {second}"))
+            }
+        }
+    }
+
+    /// One synchronous Luna round trip: the reply, or why there is none.
+    fn try_call(uri: &str, payload: &str) -> Result<String, String> {
         static BUS: Mutex<()> = Mutex::new(());
         let api = api().ok_or("no luna bus on this device")?;
         // One handle at a time: they all register the same app id, and DB8 checks the caller against
@@ -182,12 +227,14 @@ mod tv {
             let mut err: LsError = std::mem::zeroed();
             (api.ls_error_init)(&mut err);
             let mut handle: *mut Handle = ptr::null_mut();
-            let out = if (api.ls_register)(name.as_ptr(), &mut handle, &mut err) {
+            let out = if (api.ls_register_app)(name.as_ptr(), name.as_ptr(), &mut handle, &mut err)
+                || (api.ls_register)(name.as_ptr(), &mut handle, &mut err)
+            {
                 let out = round_trip(api, handle, &uri, &payload, &mut err);
                 (api.ls_unregister)(handle, &mut err);
                 out
             } else {
-                Err(error_text(&err, "LSRegister"))
+                Err(error_text(&err, "LSRegisterApplicationService/LSRegister"))
             };
             (api.ls_error_free)(&mut err);
             out
@@ -337,9 +384,13 @@ mod desktop {
     pub fn forget(_key: &str) -> bool {
         false
     }
+
+    pub fn status() -> String {
+        "off (this build has no TV store)".to_string()
+    }
 }
 
 #[cfg(feature = "webos")]
-pub use tv::{forget, load, save};
+pub use tv::{forget, load, save, status};
 #[cfg(not(feature = "webos"))]
-pub use desktop::{forget, load, save};
+pub use desktop::{forget, load, save, status};

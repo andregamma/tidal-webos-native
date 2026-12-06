@@ -162,8 +162,9 @@ Only the refresh token and the flow that produced it.
   and `$HOME` does not persist, so a file there was only ever a copy the next boot could not read.
   That was the "Could not save the session" message: either the write failed or it landed somewhere
   volatile. The old paths (`/media/developer/tidal-webos`, `<app dir>/tide-data`, `$HOME/tide-data`)
-  are still tried and act as a fallback, but DB8 is read *first*, so a boot restores the copy that
-  actually survived. Off the TV these calls are compiled out (`db8::AVAILABLE`) and the files are
+  are still tried and act as a fallback (`<app dir>/.tide-state` comes first: the package installs it
+  world-writable, which is what lets the jail write there), but DB8 is read *first*, so a boot restores
+  the copy that actually survived. Off the TV these calls are compiled out (`db8::AVAILABLE`) and the files are
   the store.
 * Settings (`tide-settings.json` off the TV, DB8 object `settings` on it) use the same stores and
   survive logout.
@@ -171,9 +172,10 @@ Only the refresh token and the flow that produced it.
 Logout deletes every copy, DB8 included. `tide.log` (same folder as the data dir, previous run in
 `tide.log.old`) lists which copies were found and saved, the `db8 …` errors, and why a restore failed.
 
-**The DB8 path is not verified on a TV.** It follows LG's DB8 guide and the desktop build is
-unchanged, but nothing here has run on hardware yet. If a launch still signs in again, `tide.log`
-names the cause: `-3970` = the kind is not registered (the app calls `putKind` and retries once),
+**Persistence is confirmed on a real TV** (Developer Mode, app installed with webOS Dev Manager): the
+saved session survives a restart. Which of the two stores served it is the `store: …` line in
+`tide.log` — DB8, or the packaged `<app>/.tide-state` folder — because the DB8 calls follow LG's guide
+but have not been exercised separately. If a launch ever signs in again, `tide.log` names the cause: `-3970` = the kind is not registered (the app calls `putKind` and retries once),
 `-3963` = the app lacks `database.operation`, `no luna bus on this device` = the platform libraries
 could not be opened. DB8 is not a secret store — whoever can read the app's kind can read the token,
 which is the same exposure as the 0600 file on the desktop.
