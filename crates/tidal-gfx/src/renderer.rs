@@ -271,7 +271,6 @@ impl Renderer {
         self.draw_calls = 0;
         self.atlas_uploads = 0;
         self.atlas_kib = 0;
-        self.atlas.rasterised = 0;
         self.images_drawn = 0;
         unsafe {
             let gl = &self.gl;

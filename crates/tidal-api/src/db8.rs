@@ -202,19 +202,20 @@ mod tv {
     /// One Luna round trip, retried once: the bus can still be coming up when the app saves right
     /// after signing in, and a save that fails is a sign-in that does not survive the night.
     fn call(uri: &str, payload: &str) -> Result<String, String> {
-        match try_call(uri, payload) {
+        // Resolved outside the retry: a bus that is not there at all will not appear 700 ms later.
+        let api = api().ok_or("no luna bus on this device")?;
+        match try_call(api, uri, payload) {
             Ok(reply) => Ok(reply),
             Err(first) => {
                 thread::sleep(Duration::from_millis(700));
-                try_call(uri, payload).map_err(|second| format!("{first}; retry: {second}"))
+                try_call(api, uri, payload).map_err(|second| format!("{first}; retry: {second}"))
             }
         }
     }
 
     /// One synchronous Luna round trip: the reply, or why there is none.
-    fn try_call(uri: &str, payload: &str) -> Result<String, String> {
+    fn try_call(api: &'static Api, uri: &str, payload: &str) -> Result<String, String> {
         static BUS: Mutex<()> = Mutex::new(());
-        let api = api().ok_or("no luna bus on this device")?;
         // One handle at a time: they all register the same app id, and DB8 checks the caller against
         // the kind's owner.
         let _busy = BUS.lock().unwrap_or_else(|e| e.into_inner());
@@ -227,14 +228,20 @@ mod tv {
             let mut err: LsError = std::mem::zeroed();
             (api.ls_error_init)(&mut err);
             let mut handle: *mut Handle = ptr::null_mut();
-            let out = if (api.ls_register_app)(name.as_ptr(), name.as_ptr(), &mut handle, &mut err)
-                || (api.ls_register)(name.as_ptr(), &mut handle, &mut err)
-            {
+            // The current call first, the old one as a firmware fallback. The failed attempt leaves
+            // its own error behind, so the fallback must start from a clean one.
+            let mut registered =
+                (api.ls_register_app)(name.as_ptr(), name.as_ptr(), &mut handle, &mut err);
+            if !registered {
+                (api.ls_error_init)(&mut err);
+                registered = (api.ls_register)(name.as_ptr(), &mut handle, &mut err);
+            }
+            let out = if registered {
                 let out = round_trip(api, handle, &uri, &payload, &mut err);
                 (api.ls_unregister)(handle, &mut err);
                 out
             } else {
-                Err(error_text(&err, "LSRegisterApplicationService/LSRegister"))
+                Err(error_text(&err, "registering with the bus"))
             };
             (api.ls_error_free)(&mut err);
             out

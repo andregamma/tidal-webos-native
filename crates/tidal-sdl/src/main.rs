@@ -297,11 +297,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // On the TV the HUD (fps + last key code) starts on; the red button toggles it.
     let mut hud = opts.hud || on_tv;
     let (mut last, mut fps_t, mut fps_n, mut fps) = (Instant::now(), Instant::now(), 0u32, 0.0f32);
-    // Slowest frame phase of the last second, `(name, ms)`: what "the app froze" has to be measured
-    // to be diagnosed, and on the TV the HUD is the only readout that does not need the log.
-    let mut slowest = ("input", 0.0f32);
-    // Worst complete frame of the last second (the `perf:` line below reports it).
-    let mut max_frame_ms = 0.0f32;
+    // Worst frame of the last second, `(phase, phase ms, frame ms)`: what "the app froze" has to be
+    // measured to be diagnosed, and on the TV the HUD is the only readout that needs no log.
+    let mut worst = ("input", 0.0f32, 0.0f32);
     let mut frame = 0u32;
     let mut theme_poll = 0.0f32;
     let key_start = 40u32; // frames to wait for the first responses before scripted keys
@@ -419,7 +417,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 t.accent,
                 &format!(
                     "{fps:.0} fps  {} calls  key {sc}  slow {} {:.0}ms",
-                    renderer.draw_calls, slowest.0, slowest.1
+                    renderer.draw_calls, worst.0, worst.1
                 ),
             );
         }
@@ -428,15 +426,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         renderer.render(&list, app.theme.bg);
         let ms_gl = t_gl.elapsed().as_secs_f32() * 1000.0;
         // A frame that takes a large part of a second is what a frozen app looks like from the sofa:
-        // it goes to the log with the breakdown, and the HUD keeps the worst phase of the last second.
+        // it goes to the log with the breakdown, and the HUD keeps the phase of the worst frame of
+        // the last second.
         let slow = [("input", ms_input), ("update", ms_update), ("draw", ms_draw), ("gl", ms_gl)]
             .into_iter()
-            .fold(("input", 0.0f32), |a, b| if b.1 > a.1 { b } else { a });
-        if slow.1 > slowest.1 {
-            slowest = slow;
-        }
+            .max_by(|a, b| a.1.total_cmp(&b.1))
+            .unwrap_or(("input", 0.0));
         let frame_ms = ms_input + ms_update + ms_draw + ms_gl;
-        max_frame_ms = max_frame_ms.max(frame_ms);
+        if frame_ms > worst.2 {
+            worst = (slow.0, slow.1, frame_ms);
+        }
         if frame_ms >= 400.0 {
             logf!(
                 "frame: {frame_ms:.0} ms (input {ms_input:.0}, update {ms_update:.0}, draw {ms_draw:.0}, gl {ms_gl:.0}; {} keys, {} draws)",
@@ -467,15 +466,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             // The HUD names the phase a slow frame went to; this says what that phase was doing
             // (draw calls, glyph uploads, covers). One line a second is cheap enough to leave on.
             logf!(
-                "perf: {fps:.1} fps, worst frame {max_frame_ms:.0} ms; {} draws, atlas {} uploads/{} KiB, {} glyphs, {} covers",
+                "perf: {fps:.1} fps, worst frame {:.0} ms; {} draws, atlas {} uploads/{} KiB, {} glyphs, {} covers",
+                worst.2,
                 renderer.draw_calls,
                 renderer.atlas_uploads,
                 renderer.atlas_kib,
                 renderer.glyphs,
                 renderer.images_drawn
             );
-            max_frame_ms = 0.0;
-            slowest = ("input", 0.0);
+            worst = ("input", 0.0, 0.0);
             fps_n = 0;
             fps_t = Instant::now();
         }

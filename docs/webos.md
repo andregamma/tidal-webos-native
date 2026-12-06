@@ -89,8 +89,8 @@ TV build keeps both there:
   that works (`.tide-state`, `/media/developer/tidal-webos`, `<app dir>/tide-data`, `$HOME/tide-data`);
 * the log follows the data dir and falls back to `/tmp/dev.tidalwebos.app/tide.log`, so a run that cannot
   keep anything still says what it tried: `log: writing …`, then
-  `store: files in … and db8: available` or `db8: unavailable: <reason>` (missing library, missing symbol,
-  `LSRegister…` refused). `ares-pull --device tv /tmp/dev.tidalwebos.app/tide.log .` gets it.
+  `store: files in … and db8: available` or `db8: unavailable: <reason>` (a missing library or a missing
+  symbol). `ares-pull --device tv /tmp/dev.tidalwebos.app/tide.log .` gets it.
 
 From a Developer Mode shell (impersonating the app, as DB8 checks the owner):
 ```
