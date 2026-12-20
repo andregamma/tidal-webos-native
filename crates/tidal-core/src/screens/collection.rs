@@ -2,7 +2,10 @@ use super::Action;
 use crate::draw::DrawList;
 use crate::geom::Rect;
 use crate::input::Key;
-use crate::model::{ArtistPreview, ArtistRef, Collection, CollectionKind, CollectionPreview, CollectionRef, Track};
+use crate::model::{
+    ArtistPreview, ArtistRef, Collection, CollectionKind, CollectionPreview, CollectionRef, Track, TrackPage,
+};
+use crate::paging::Paging;
 use crate::screens::sidebar::COLLAPSED_W;
 use crate::text::fit_text;
 use crate::widgets::tracklist::{self, TrackList};
@@ -32,6 +35,8 @@ pub struct CollectionScreen {
     artist: Option<ArtistRef>,
     /// That button has the focus (Up from the first track).
     on_artist: bool,
+    /// The tracks after the first batch, loaded as the list is scrolled.
+    paging: Paging,
 }
 
 impl Default for CollectionScreen {
@@ -51,6 +56,7 @@ impl CollectionScreen {
             list: TrackList::new(LIST_TOP, ROW_H),
             artist: None,
             on_artist: false,
+            paging: Paging::default(),
         }
     }
 
@@ -64,6 +70,7 @@ impl CollectionScreen {
         self.list.set_len(0);
         self.artist = None;
         self.on_artist = false;
+        self.paging = Paging::default();
     }
 
     /// Merge what the backend loaded. A field the service did not send (a header call that failed)
@@ -85,7 +92,32 @@ impl CollectionScreen {
         self.artist = c.artist;
         self.loading = false;
         self.failed = None;
+        self.paging = Paging::start(c.next);
         self.list.set_len(self.tracks.len());
+    }
+
+    /// A later batch of tracks. Only the one this page asked for is added (the same album stacked
+    /// twice: the copy below did not ask).
+    pub fn add_tracks(&mut self, page: TrackPage) {
+        if self.loading || !self.paging.accept(page.offset, page.next) {
+            return;
+        }
+        self.tracks.extend(page.tracks);
+        self.list.grow(self.tracks.len());
+    }
+
+    /// The batch at `offset` failed: the page keeps what it has.
+    pub fn tracks_failed(&mut self, offset: u32) {
+        self.paging.failed(offset);
+    }
+
+    /// The next batch to ask for, once the selection nears the end of what is loaded.
+    pub fn want_more(&mut self) -> Option<(CollectionRef, u32)> {
+        if self.loading || self.failed.is_some() {
+            return None;
+        }
+        let r = self.preview.as_ref()?.r.clone();
+        self.paging.want(self.list.selected(), self.tracks.len()).map(|o| (r, o))
     }
 
     pub fn set_failed(&mut self, message: String) {
@@ -115,6 +147,7 @@ impl CollectionScreen {
         if self.preview.is_none() {
             return Action::None;
         }
+        self.paging.resume();
         if self.on_artist {
             return match k {
                 Key::Ok => self.artist.as_ref().map_or(Action::None, |a| Action::OpenArtist(ArtistPreview::from_ref(a))),
@@ -138,8 +171,9 @@ impl CollectionScreen {
         match k {
             Key::Up if self.list.selected() == 0 && self.artist.is_some() => self.on_artist = true,
             Key::Up => self.list.up(),
+            // At the last loaded row with more on the way, Down waits for them instead of leaving.
             Key::Down => {
-                if !self.list.down() {
+                if !self.list.down() && !self.paging.has_more() {
                     return Action::FocusBar;
                 }
             }
@@ -199,6 +233,12 @@ impl CollectionScreen {
                 continue;
             }
             tracklist::row(out, cx, LEFT, self.list.row_y(i), list_w, tr, album_column);
+        }
+        // The next batch is on its way: a pulsing row where it will appear.
+        let n = self.tracks.len();
+        if self.paging.loading() && self.list.visible(n) {
+            let a = 0.55 + 0.25 * (cx.time * 3.0).sin();
+            out.rect(Rect::new(LEFT, self.list.row_y(n), list_w, ROW_H - 12.0), t.surface.mul_alpha(a), 20.0);
         }
         out.clip(None);
     }
@@ -282,7 +322,29 @@ mod tests {
             meta: format!("{n} tracks"),
             tracks: (0..n).map(track).collect(),
             artist: None,
+            next: None,
         }
+    }
+
+    #[test]
+    fn the_next_batch_is_asked_for_near_the_end_and_appended() {
+        let mut s = CollectionScreen::default();
+        let r = CollectionRef::Playlist("p".into());
+        s.open(preview(r.clone()));
+        s.set_collection(Collection { next: Some(100), ..loaded(98) });
+        assert_eq!(s.want_more(), None);
+        for _ in 0..90 {
+            s.on_key(Key::Down);
+        }
+        assert_eq!(s.want_more(), Some((r.clone(), 100)));
+        assert_eq!(s.want_more(), None, "asked once");
+        s.add_tracks(TrackPage { offset: 100, tracks: (98..120).map(track).collect(), next: None, total: Some(120) });
+        assert_eq!(s.tracks.len(), 120);
+        assert_eq!(s.list.selected(), 90, "the selection stays where it was");
+        for _ in 0..40 {
+            s.on_key(Key::Down);
+        }
+        assert!(matches!(s.on_key(Key::Down), Action::FocusBar), "the list is complete");
     }
 
     fn texts(s: &CollectionScreen) -> Vec<String> {

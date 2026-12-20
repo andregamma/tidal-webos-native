@@ -31,7 +31,8 @@ are the main reason this is public.
 * **Library** — Home shelves and Liked songs come from the real API. Cover art is downloaded and
   decoded on worker threads into a small GPU texture cache (LRU); see `docs/covers-and-quality.md`.
 * **Collections** — album, playlist and mix cards on Home open a page with the collection header and
-  its tracks (paged in the backend, capped at 500 with the count shown). A mix's header comes
+  its tracks (the first 100 at once, the rest in batches of 100 as the list is scrolled; the
+  count shown is the service's total). Liked songs load the same way. A mix's header comes
   from its own page (the Home card's is kept if that call fails). Playing a track opens the
   player, and playback continues through the rest of the page; Back returns to the collection.
 * **Artists** — artist cards open a page with the portrait, roles and follower count, **Play**

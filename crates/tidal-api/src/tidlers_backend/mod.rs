@@ -35,7 +35,7 @@ use std::{
     time::{Duration, Instant},
 };
 use tidal_core::i18n;
-use tidal_core::model::{Account, CollectionRef, Track};
+use tidal_core::model::{Account, CollectionRef, TrackPage};
 use tidal_core::quality::Quality;
 use tidal_core::services::{BackendSide, Cmd, Evt, PlayerCmd, StreamSource, StreamSpec};
 use tidlers::{
@@ -56,9 +56,9 @@ const MAX_CODE_REFRESHES: u32 = 6;
 /// Waits between attempts to restore the saved session when the service cannot be reached
 /// (right after power-on the TV's network is often not up yet): ~26 s in total.
 const RESTORE_RETRY_DELAYS_SECS: [u64; 4] = [2, 4, 8, 12];
-/// Liked songs are paged (the API's limit is 100 per call) and capped: a TV list stays bounded.
-const FAVORITES_PAGE: u32 = 100;
-const FAVORITES_MAX: usize = 1000;
+/// Items per call for every paged list (liked songs, collection tracks, discography): the service
+/// rejects limits above 100.
+const PAGE: u32 = 100;
 /// Wait between relay polls, taken in small steps so a cancel is noticed within one of them.
 const POLL_STEP: Duration = Duration::from_millis(150);
 const POLL_STEPS: u32 = 10;
@@ -152,29 +152,33 @@ pub fn run(be: BackendSide) {
     }
 }
 
-/// Liked songs, newest first, page by page up to [`FAVORITES_MAX`]. Only a failing first page is an
-/// error; a later one keeps what arrived (and is logged).
-async fn favorites(client: &TidalClient) -> Result<Vec<Track>, TidalError> {
-    let mut tracks = Vec::new();
-    let mut offset = 0u32;
-    while tracks.len() < FAVORITES_MAX {
-        let page = match client.get_collection_track_favorites(Some(FAVORITES_PAGE), Some(offset)).await {
-            Ok(p) => p,
-            Err(e) if tracks.is_empty() => return Err(e),
-            Err(e) => {
-                diag::log(&format!("liked: stopped after {} tracks: {}", tracks.len(), describe(&e)));
-                break;
-            }
-        };
-        let got = page.items.len();
-        tracks.extend(page.items.iter().map(|e| map::map_track(&e.item)));
-        if got < FAVORITES_PAGE as usize || tracks.len() >= page.total_number_of_items.max(0) as usize {
-            break;
-        }
-        offset += FAVORITES_PAGE;
+/// One batch of liked songs, newest first, from the service offset `offset`.
+async fn favorites(client: &TidalClient, offset: u32) -> Result<TrackPage, TidalError> {
+    let page = client.get_collection_track_favorites(Some(PAGE), Some(offset)).await?;
+    let total = page.total_number_of_items.max(0) as u64;
+    Ok(TrackPage {
+        offset,
+        tracks: page.items.iter().map(|e| map::map_track(&e.item)).collect(),
+        next: next_offset(offset, page.items.len(), Some(total)),
+        total: Some(total),
+    })
+}
+
+/// Where the batch after the one at `offset` (holding `got` items) starts, or `None` at the end.
+///
+/// A batch shorter than [`PAGE`] is *not* the end: the service leaves out tracks that are not
+/// available in the account's region, so 100 asked can come back as 97 with more after them. Only
+/// the service's total (or an empty batch) ends the list; the total also stops the mix endpoint,
+/// which ignores `offset` and would hand back the same batch forever.
+fn next_offset(offset: u32, got: usize, total: Option<u64>) -> Option<u32> {
+    if got == 0 {
+        return None;
     }
-    tracks.truncate(FAVORITES_MAX);
-    Ok(tracks)
+    let next = offset.checked_add(PAGE)?;
+    match total {
+        Some(t) => (u64::from(next) < t).then_some(next),
+        None => Some(next),
+    }
 }
 
 /// Only a definitive "your credentials/refresh token are bad" answer counts.
@@ -518,8 +522,9 @@ impl Backend {
                 send(Evt::LoginRequired);
             }
             Cmd::LoadHome => self.load_home(send),
-            Cmd::LoadLiked => self.load_liked(send),
+            Cmd::LoadLiked { offset } => self.load_liked(offset, send),
             Cmd::LoadCollection(r) => self.load_collection(r, send),
+            Cmd::LoadCollectionTracks { r, offset } => self.load_collection_tracks(r, offset, send),
             Cmd::LoadArtist(id) => self.load_artist(id, send),
             Cmd::LoadLyrics(id) => self.load_lyrics(id, send),
             Cmd::LoadAccount => self.load_account(send),
@@ -969,14 +974,17 @@ impl Backend {
         send(Evt::Account(Account { name, email, plan }));
     }
 
-    fn load_liked(&mut self, send: &dyn Fn(Evt)) {
+    fn load_liked(&mut self, offset: u32, send: &dyn Fn(Evt)) {
         if !self.ensure_ready(send) {
             return;
         }
         let Some(client) = self.client.as_ref() else { return };
-        match self.rt.block_on(favorites(client)) {
-            Ok(tracks) => send(Evt::Liked(tracks)),
-            Err(e) => send(Evt::Error(format!("Could not load liked songs: {e}"))),
+        match self.rt.block_on(favorites(client, offset)) {
+            Ok(page) => send(Evt::Liked(page)),
+            Err(e) => {
+                diag::log(&format!("liked: batch at {offset} failed: {}", describe(&e)));
+                send(Evt::LikedFailed { offset, message: e.to_string() });
+            }
         }
     }
 
@@ -995,6 +1003,21 @@ impl Backend {
             Err(e) => {
                 diag::log(&format!("collection: {r:?} failed: {e}"));
                 send(Evt::CollectionFailed(r, format!("Could not open this collection: {e}")));
+            }
+        }
+    }
+
+    /// A later batch of a collection's tracks, as the page is scrolled.
+    fn load_collection_tracks(&mut self, r: CollectionRef, offset: u32, send: &dyn Fn(Evt)) {
+        if !self.ensure_ready(send) {
+            return;
+        }
+        let Some(client) = self.client.as_ref() else { return };
+        match self.rt.block_on(collection::tracks(client, &r, offset)) {
+            Ok(page) => send(Evt::CollectionTracks(r, page)),
+            Err(message) => {
+                diag::log(&format!("collection: {r:?} batch at {offset} failed: {message}"));
+                send(Evt::CollectionTracksFailed { r, offset, message });
             }
         }
     }
@@ -1175,6 +1198,19 @@ impl Backend {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
+    #[test]
+    fn a_short_batch_is_not_the_end_of_the_list() {
+        // 100 asked, 97 back (three unavailable here): the list goes on to offset 100.
+        assert_eq!(next_offset(0, 97, Some(1200)), Some(100));
+        assert_eq!(next_offset(1100, 98, Some(1200)), None, "the total ends it");
+        assert_eq!(next_offset(0, 0, Some(1200)), None, "so does an empty batch");
+        // A full batch that already reaches the total: a mix of exactly 100 asks no second batch.
+        assert_eq!(next_offset(0, 100, Some(100)), None);
+        assert_eq!(next_offset(0, 40, None), Some(100));
+    }
+
     #[test]
     fn empty_timed_lyrics_do_not_hide_the_plain_ones() {
         assert_eq!(pick_lyrics(Some(""), Some("plain")), Some("plain"));
@@ -1182,8 +1218,6 @@ mod tests {
         assert_eq!(pick_lyrics(Some("[00:01.00]x"), Some("plain")), Some("[00:01.00]x"));
         assert_eq!(pick_lyrics(None, Some("")), None);
     }
-
-    use super::*;
 
     fn tmp(name: &str) -> PathBuf {
         let d = std::env::temp_dir().join(format!("tide-tl-{}-{name}", std::process::id()));

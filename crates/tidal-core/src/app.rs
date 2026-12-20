@@ -359,6 +359,14 @@ impl App {
         })
     }
 
+    /// Every page showing this collection, loaded or not.
+    fn collections_showing<'a>(&'a mut self, r: &'a CollectionRef) -> impl Iterator<Item = &'a mut CollectionScreen> {
+        self.pages.iter_mut().filter_map(move |p| match p {
+            Page::Collection(c) if c.showing() == Some(r) => Some(c.as_mut()),
+            _ => None,
+        })
+    }
+
     /// Where a loaded artist goes: every page showing it that is still waiting.
     fn artists_for(&mut self, id: u64) -> impl Iterator<Item = &mut ArtistScreen> {
         self.pages.iter_mut().filter_map(move |p| match p {
@@ -451,7 +459,7 @@ impl App {
 
     fn enter_main(&mut self, route: Route) {
         self.send(Cmd::LoadHome);
-        self.send(Cmd::LoadLiked);
+        self.send(Cmd::LoadLiked { offset: 0 });
         self.send(Cmd::LoadAccount);
         self.goto(route);
         self.focus = Focus::Content;
@@ -517,7 +525,11 @@ impl App {
                     self.login.set_failed(msg);
                 }
                 Evt::Home(shelves) => self.home.set_shelves(shelves),
-                Evt::Liked(tracks) => self.liked.set_tracks(tracks),
+                Evt::Liked(page) => self.liked.add_page(page),
+                Evt::LikedFailed { offset, message } => {
+                    self.liked.page_failed(offset);
+                    self.toast = Some((format!("Could not load liked songs: {message}"), 4.0));
+                }
                 Evt::Collection(r, c) => {
                     for page in self.collections_for(&r) {
                         page.set_collection(c.clone());
@@ -527,6 +539,18 @@ impl App {
                     for page in self.collections_for(&r) {
                         page.set_failed(m.clone());
                     }
+                }
+                // Each copy of the page takes the batch only if it asked for it.
+                Evt::CollectionTracks(r, batch) => {
+                    for page in self.collections_showing(&r) {
+                        page.add_tracks(batch.clone());
+                    }
+                }
+                Evt::CollectionTracksFailed { r, offset, message } => {
+                    for page in self.collections_showing(&r) {
+                        page.tracks_failed(offset);
+                    }
+                    self.toast = Some((format!("Could not load more tracks: {message}"), 4.0));
                 }
                 Evt::Artist(id, a) => {
                     for page in self.artists_for(id) {
@@ -749,11 +773,32 @@ impl App {
             self.liked.update(dt);
             self.update_top_page(dt);
         }
+        self.load_more();
         if let Some((_, t)) = &mut self.toast {
             *t -= dt;
             if *t <= 0.0 {
                 self.toast = None;
             }
+        }
+    }
+
+    /// Infinite scroll: the list on screen asks for its next batch when the selection nears the end
+    /// of what is loaded.
+    fn load_more(&mut self) {
+        match self.route {
+            Route::Liked => {
+                if let Some(offset) = self.liked.want_more() {
+                    self.send(Cmd::LoadLiked { offset });
+                }
+            }
+            Route::Collection => {
+                if let Some(Page::Collection(c)) = self.pages.last_mut() {
+                    if let Some((r, offset)) = c.want_more() {
+                        self.send(Cmd::LoadCollectionTracks { r, offset });
+                    }
+                }
+            }
+            _ => {}
         }
     }
 
@@ -860,7 +905,7 @@ fn is_hi_res(quality: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::{Card, Collection, CollectionRef, Shelf, Track};
+    use crate::model::{Card, Collection, CollectionRef, Shelf, Track, TrackPage};
     use crate::draw::Cmd as Draw;
     use crate::services::{channel_pair, channels, PlayerCmd, PlayerSide, BackendSide};
     use crate::text::MonoMetrics;
@@ -984,7 +1029,7 @@ mod tests {
     fn back_in_the_player_returns_to_the_page_it_was_opened_from() {
         let c = channels();
         let mut app = App::new(c.app, Theme::default(), Start::Liked);
-        c.backend.tx.send(Evt::Liked(vec![track(1)])).unwrap();
+        c.backend.tx.send(Evt::Liked(TrackPage { offset: 0, tracks: vec![track(1)], next: None, total: Some(1) })).unwrap();
         app.update(1.0 / 60.0, &[]);
         press(&mut app, Key::Ok);
         assert_eq!(app.route(), Route::Player);
@@ -1216,7 +1261,26 @@ mod tests {
             meta: format!("{n} tracks"),
             tracks: (0..n).map(|i| track(i + 1)).collect(),
             artist: None,
+            next: None,
         }
+    }
+
+    #[test]
+    fn scrolling_a_collection_asks_for_its_next_batch_once() {
+        let (mut app, be) = collection_app();
+        press(&mut app, Key::Ok);
+        be.tx.send(Evt::Collection(CollectionRef::Album(9), Collection { next: Some(100), ..album_page(30) })).unwrap();
+        settle(&mut app);
+        let _ = be.rx.try_iter().count();
+        for _ in 0..15 {
+            press(&mut app, Key::Down);
+        }
+        let asked: Vec<_> = be
+            .rx
+            .try_iter()
+            .filter(|c| matches!(c, Cmd::LoadCollectionTracks { r: CollectionRef::Album(9), offset: 100 }))
+            .collect();
+        assert_eq!(asked.len(), 1);
     }
 
     #[test]

@@ -43,6 +43,11 @@ impl TrackList {
         self.hl_y.snap(0.0);
     }
 
+    /// More rows were added at the end (the next batch): the selection and the scroll stay.
+    pub fn grow(&mut self, len: usize) {
+        self.len = len.max(self.len);
+    }
+
     pub fn len(&self) -> usize {
         self.len
     }

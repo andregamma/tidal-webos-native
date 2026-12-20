@@ -9,7 +9,7 @@
 //! Only the header is required: any other section that fails is logged and left empty, and the page
 //! hides its tab.
 
-use super::{describe, map};
+use super::{describe, map, next_offset, PAGE};
 use crate::diag;
 use std::collections::HashMap;
 use tidal_core::model::{Artist, ArtistAbout, Card, CollectionRef};
@@ -21,8 +21,6 @@ use tidlers::TidalClient;
 
 /// Popular tracks shown on the page (the service ranks a couple of hundred).
 const TOP_TRACKS: u32 = 20;
-/// The discography endpoint's own limit per call.
-const PAGE: u32 = 100;
 /// Bound per category: a prolific artist can have thousands of "appears on" entries.
 const MAX_RELEASES: usize = 300;
 
@@ -101,12 +99,12 @@ async fn releases(
                 break;
             }
         };
-        let got = page.items.len();
+        let next = next_offset(offset, page.items.len(), Some(page.total_number_of_items as u64));
         out.extend(page.items);
-        if got < PAGE as usize || out.len() >= page.total_number_of_items as usize {
-            break;
+        match next {
+            Some(n) => offset = n,
+            None => break,
         }
-        offset += PAGE;
     }
     Ok(out)
 }
