@@ -11,11 +11,14 @@
 use super::{describe, map};
 use crate::diag;
 use tidal_core::model::{Collection, CollectionRef};
-use tidlers::client::models::{playlist::PlaylistItemsOrder, OrderDirection};
+use tidlers::client::models::{
+    playlist::{PlaylistItemsOrder, PlaylistMedia},
+    OrderDirection,
+};
 use tidlers::TidalClient;
 
 /// The API rejects limits above 100 (both `get_album_items` and `get_playlist_items`).
-const PAGE: u64 = 100;
+const PAGE: u32 = 100;
 /// Enough for a long playlist, and bounded: a TV should never loop over a huge collection.
 const MAX_TRACKS: usize = 500;
 
@@ -58,7 +61,7 @@ async fn album(client: &TidalClient, id: u64) -> Result<Collection, String> {
         Err(e) => diag::log(&format!("collection: album {id} header failed: {}", describe(&e))),
     }
 
-    let mut offset = 0u64;
+    let mut offset = 0u32;
     let mut error = None;
     while c.tracks.len() < MAX_TRACKS {
         let page = match client.get_album_items(id.to_string(), Some(PAGE), Some(offset)).await {
@@ -96,7 +99,7 @@ async fn playlist(client: &TidalClient, uuid: String) -> Result<Collection, Stri
         Err(e) => diag::log(&format!("collection: playlist {uuid} header failed: {}", describe(&e))),
     }
 
-    let mut offset = 0u64;
+    let mut offset = 0u32;
     let mut error = None;
     while c.tracks.len() < MAX_TRACKS {
         let page = client
@@ -117,7 +120,11 @@ async fn playlist(client: &TidalClient, uuid: String) -> Result<Collection, Stri
         };
         let got = page.items.len();
         total = Some(page.total_number_of_items);
-        c.tracks.extend(page.items.iter().map(|e| map::map_track(&e.item)));
+        // A playlist can hold videos too; this app only plays audio, so they are skipped.
+        c.tracks.extend(page.items.iter().filter_map(|e| match &e.item {
+            PlaylistMedia::Track(t) => Some(map::map_track(t)),
+            PlaylistMedia::Video(_) => None,
+        }));
         if got < PAGE as usize {
             break;
         }
@@ -133,7 +140,7 @@ async fn mix(client: &TidalClient, id: String) -> Result<Collection, String> {
     let mut offset = 0u32;
     let mut error = None;
     while c.tracks.len() < MAX_TRACKS {
-        let page = match client.get_mix_tracks(id.clone(), Some(PAGE as u32), Some(offset)).await {
+        let page = match client.get_mix_tracks(id.clone(), Some(PAGE), Some(offset)).await {
             Ok(p) => p,
             Err(e) => {
                 error = Some(describe(&e));
@@ -146,7 +153,7 @@ async fn mix(client: &TidalClient, id: String) -> Result<Collection, String> {
         if got < PAGE as usize {
             break;
         }
-        offset += PAGE as u32;
+        offset += PAGE;
     }
     finish("mix", c, None, total, None, error)
 }

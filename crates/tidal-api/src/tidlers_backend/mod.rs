@@ -460,7 +460,7 @@ impl Backend {
         let mut client = TidalClient::new(&auth);
         // The real level is chosen per play (see `quality`); this is only the client's own default.
         client.set_audio_quality(api_quality(self.preference));
-        // `session.locale` is a plain `String` in tidlers 0.5.0 and uses `pt_BR`, not `pt-BR`.
+        // `session.locale` is a plain `String` in tidlers and uses `pt_BR`, not `pt-BR`.
         client.session.locale = map::tidal_locale(&self.locale);
         client
     }
@@ -1102,7 +1102,11 @@ impl Backend {
         }
         let Some(client) = self.client.as_ref() else { return };
         let (lines, synced) = match self.rt.block_on(client.get_track_lyrics(id.to_string())) {
-            Ok(r) => map::parse_lyrics(&r.lyrics),
+            // `subtitles` is the timed (LRC) text; `lyrics` is plain text. Either can be missing.
+            Ok(r) => match r.subtitles.as_deref().or(r.lyrics.as_deref()) {
+                Some(text) => map::parse_lyrics(text),
+                None => (Vec::new(), true),
+            },
             Err(_) => (Vec::new(), true), // no lyrics for this track
         };
         send(Evt::Lyrics { track_id: id, lines, synced });
@@ -1134,6 +1138,12 @@ mod tests {
     #[test]
     fn rejection_classification() {
         assert!(is_rejected(&TidalError::RequestClient(RequestClientError::Unauthorized)));
+        // Since tidlers 0.6 a 401 arrives as a status error carrying the response, not `Unauthorized`.
+        assert!(is_rejected(&TidalError::RequestClient(RequestClientError::StatusCode {
+            status: reqwest::StatusCode::UNAUTHORIZED,
+            url: "https://auth.tidal.com/v1/oauth2/token".into(),
+            body_snippet: String::new(),
+        })));
         assert!(!is_rejected(&TidalError::NotFound));
         assert!(!is_rejected(&TidalError::RequestClient(RequestClientError::Timeout)));
     }

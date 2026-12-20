@@ -78,7 +78,8 @@ make relay-check  # relay type-check for wasm32-unknown-unknown
   feature `webos`, ACG `database.operation` in `packaging/appinfo.json`): a packaged app has no
   directory that survives a restart, so TV state must never go back into a file. `cargo clippy -p
   tidal-api --features webos` type-checks that module; nothing on a desktop can run it.
-* `tidlers` is pinned (`=0.5.0`); don't bump it casually.
+* `tidlers` is pinned (`=0.7.0`); don't bump it casually (`docs/tidlers-poc.md` lists what
+  changed last time and how it was checked).
 * `crates/tidal-relay` must stay out of the root workspace: it is a wasm/Workers
   build and would break host builds.
 
