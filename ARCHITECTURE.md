@@ -82,9 +82,15 @@ sidebar only returns to the page. It is capped at 8 pages (the oldest is forgott
 the stack instead of opening a copy; from the player a new page goes on top of the pages it covered. Backend answers
 carry the ref they were asked for (`Evt::Collection(ref, ..)`) and land on the page showing it, even
 when it is no longer on top. Left still goes to the sidebar; playing a row sends `Cmd::Play` and sets
-`return_to = Collection`, so Back from the player comes back here. The backend pages at 100 tracks
-(the API's limit) and stops at 500, saying so in the meta line; a page that fails after some tracks
-arrived keeps them and logs the error.
+`return_to = Collection`, so Back from the player comes back here.
+
+Long track lists (a collection, Liked songs) load in batches of 100 (the API's limit): the page
+opens with the first, and `paging::Paging` asks for the next one (`Cmd::LoadCollectionTracks`,
+`Cmd::LoadLiked { offset }`) once the selection is within 20 rows of the end, so the list scrolls on
+without a cap. Offsets are the service's, carried back in `TrackPage::next`: a batch can hold fewer
+tracks than asked for (the service drops unavailable ones), so a short batch is not the end — only
+the service's total or an empty batch is. A batch that fails keeps what is loaded, toasts, and is
+asked again on the next key press. A queue started from a page holds the rows loaded at that moment.
 
 ## 4. Rendering
 * Logical canvas is 1920×1080; `Renderer::set_drawable_size` scales it
@@ -103,9 +109,10 @@ texture cache trimmed to 32 entries to keep the extra memory bounded.
 
 ## 5. Service seam
 Protocol (M1, plus collections and artists): `Cmd::{Boot, StartLogin, StartLoginFallback,
-CancelLogin, Logout, LoadHome, LoadLiked, LoadCollection, LoadArtist, LoadLyrics, LoadAccount,
+CancelLogin, Logout, LoadHome, LoadLiked{offset}, LoadCollection, LoadCollectionTracks, LoadArtist, LoadLyrics, LoadAccount,
 SetLocale, SetQuality, Play}`, `Evt::{LoginRequired, PkceLogin, FallbackOffered, LoginCancelled,
-LoginCode, LoggedIn{max_quality}, LoginFailed, Home, Liked, Collection, CollectionFailed, Artist,
+LoginCode, LoggedIn{max_quality}, LoginFailed, Home, Liked, LikedFailed, Collection, CollectionFailed,
+CollectionTracks, CollectionTracksFailed, Artist,
 ArtistFailed, Account, Lyrics, Error}`.
 `tidal-api::tidlers_backend` adapts the `tidlers` crate (async, own tokio runtime) to this protocol.
 

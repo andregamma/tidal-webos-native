@@ -4,7 +4,7 @@
 //! frame. A backend thread (`tidal-api`, on the `tidlers` crate) does the slow
 //! work. The UI never talks to the service itself.
 
-use crate::model::{Account, Artist, Collection, CollectionRef, LyricLine, Shelf, Track};
+use crate::model::{Account, Artist, Collection, CollectionRef, LyricLine, Shelf, TrackPage};
 use std::sync::mpsc::{channel, Receiver, Sender};
 
 /// Where the audio bytes come from. Produced by a backend, consumed by the player.
@@ -71,9 +71,13 @@ pub enum Cmd {
     /// Forget the saved session.
     Logout,
     LoadHome,
-    LoadLiked,
-    /// Open an album, a playlist or a mix: header (when the service has one) and its tracks.
+    /// One batch of liked songs, newest first, from this service offset (0 = the first batch).
+    LoadLiked { offset: u32 },
+    /// Open an album, a playlist or a mix: header (when the service has one) and its first batch
+    /// of tracks.
     LoadCollection(CollectionRef),
+    /// The next batch of a collection's tracks (`Collection::next`, then `TrackPage::next`).
+    LoadCollectionTracks { r: CollectionRef, offset: u32 },
     /// Open an artist: header, top tracks, discography and biography, in one answer.
     LoadArtist(u64),
     LoadLyrics(u64),
@@ -109,7 +113,10 @@ pub enum Evt {
     /// Login cannot continue (bad config, denied, network). Shown on the login screen.
     LoginFailed(String),
     Home(Vec<Shelf>),
-    Liked(Vec<Track>),
+    /// A batch of liked songs; offset 0 replaces the list, a later one extends it.
+    Liked(TrackPage),
+    /// The batch of liked songs at `offset` could not be loaded.
+    LikedFailed { offset: u32, message: String },
     /// A collection page finished loading. Empty header fields keep what the page already shows
     /// (the card's header, when the service's header call failed).
     /// Carries the ref it was asked for, so it lands on the page that asked even if others were
@@ -117,6 +124,10 @@ pub enum Evt {
     Collection(CollectionRef, Collection),
     /// The collection could not be loaded; the page shows this instead of a skeleton.
     CollectionFailed(CollectionRef, String),
+    /// A later batch of a collection's tracks (`Cmd::LoadCollectionTracks`).
+    CollectionTracks(CollectionRef, TrackPage),
+    /// That batch could not be loaded: the page keeps what it has.
+    CollectionTracksFailed { r: CollectionRef, offset: u32, message: String },
     /// An artist page finished loading (matched to its page by the id).
     Artist(u64, Artist),
     /// The artist could not be loaded; the page shows this instead of a skeleton.

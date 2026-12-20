@@ -108,6 +108,23 @@ pub struct Collection {
     pub tracks: Vec<Track>,
     /// An album's main artist (its header links to the artist page); `None` for playlists and mixes.
     pub artist: Option<ArtistRef>,
+    /// Where the next batch of tracks starts (`Cmd::LoadCollectionTracks`); `None` when `tracks`
+    /// is the whole list.
+    pub next: Option<u32>,
+}
+
+/// One batch of a long track list (liked songs, a collection's tracks).
+#[derive(Clone, Debug, PartialEq)]
+pub struct TrackPage {
+    /// The service offset this batch was asked for.
+    pub offset: u32,
+    pub tracks: Vec<Track>,
+    /// Service offset of the next batch, `None` at the end. Not `offset + tracks.len()`: the
+    /// service leaves unavailable tracks out of a batch, so one can be shorter than asked for
+    /// without being the last.
+    pub next: Option<u32>,
+    /// How many items the service says the whole list has, when it says.
+    pub total: Option<u64>,
 }
 
 #[derive(Clone, Debug)]
