@@ -945,8 +945,8 @@ impl Backend {
         }
     }
 
-    /// An album, a playlist or a mix. The header may be empty (a mix has no metadata call), in
-    /// which case the page keeps the one the Home card gave it.
+    /// An album, a playlist or a mix. A header the service did not send (its call failed) is left
+    /// empty, and the page keeps the one it was opened with.
     fn load_collection(&mut self, r: CollectionRef, send: &dyn Fn(Evt)) {
         if !self.ensure_ready(send) {
             return;

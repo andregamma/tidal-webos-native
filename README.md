@@ -31,8 +31,8 @@ are the main reason this is public.
 * **Library** — Home shelves and Liked songs come from the real API. Cover art is downloaded and
   decoded on worker threads into a small GPU texture cache (LRU); see `docs/covers-and-quality.md`.
 * **Collections** — album, playlist and mix cards on Home open a page with the collection header and
-  its tracks (paged in the backend, capped at 500 with the count shown). Mixes come from the same
-  Home card because the service exposes no metadata call for them. Playing a track opens the
+  its tracks (paged in the backend, capped at 500 with the count shown). A mix's header comes
+  from its own page (the Home card's is kept if that call fails). Playing a track opens the
   player, and playback continues through the rest of the page; Back returns to the collection.
 * **Player** — `tidal-player` streams the track over HTTP, decodes it with symphonia and feeds a
   PCM queue that `tidal-sdl` plays through SDL. Play/pause, seek, a quality badge with the stream's

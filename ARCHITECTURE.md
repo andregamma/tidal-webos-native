@@ -72,9 +72,8 @@ take (`Album(u64)`, `Playlist(uuid)`, `Mix(id)`). The list itself (selection, sm
 highlight, row layout, culling, bottom inset) is `widgets/tracklist.rs`, shared with Liked songs; the
 screens differ only in their header, their empty state and what Back does. The page opens **immediately** with the header from
 the card (a `CollectionPreview`) and a skeleton list; `Evt::Collection` fills the tracks and only
-overwrites a header field the service actually sent (`set_collection`). That merge is what makes a
-mix work at all: `tidlers` 0.5.0 has `get_mix_tracks` and no metadata call, so the card's title,
-subtitle and image are the page's header for good. Back pops to the page that opened the collection
+overwrites a header field the service actually sent (`set_collection`). A mix's header comes from
+`get_mix_info` (tidlers 0.7.0); when that call fails, the card's title, subtitle and image stay. Back pops to the page that opened the collection
 (`collection_from`), while Left still goes to the sidebar; playing a row sends `Cmd::Play` and sets
 `return_to = Collection`, so Back from the player comes back here. The backend pages at 100 tracks
 (the API's limit) and stops at 500, saying so in the meta line; a page that fails after some tracks

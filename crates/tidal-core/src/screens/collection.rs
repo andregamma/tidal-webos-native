@@ -54,8 +54,8 @@ impl CollectionScreen {
         self.list.set_len(0);
     }
 
-    /// Merge what the backend loaded. A field the service did not send (a mix has no metadata call
-    /// at all) keeps what the card gave the page.
+    /// Merge what the backend loaded. A field the service did not send (a header call that failed)
+    /// keeps what the card gave the page.
     pub fn set_collection(&mut self, c: Collection) {
         if let Some(p) = self.preview.as_mut() {
             if !c.title.trim().is_empty() {
@@ -250,7 +250,7 @@ mod tests {
         }
     }
 
-    /// A mix has no metadata call: the header it was opened with is the one it keeps.
+    /// A header call that failed: the header the page was opened with is the one it keeps.
     #[test]
     fn loading_never_erases_the_header_the_card_gave() {
         let mut s = CollectionScreen::default();

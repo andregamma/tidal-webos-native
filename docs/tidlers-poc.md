@@ -20,7 +20,7 @@ Code: `crates/tidal-api/src/tidlers_backend/` (`mod.rs` adapter, `map.rs` pure m
 | `CancelLogin` | Taken inside the PKCE wait: stops polling the relay without waiting for the timeout. |
 | `LoadLiked` | `get_collection_track_favorites(300, 0)` → `Track` (artists joined, version appended). **First page only.** |
 | `LoadHome` | `get_home_feed(40)` → horizontal lists → shelves. Album/playlist/mix cards carry a `CollectionRef`; artists still only toast. |
-| `LoadCollection` | Album: `get_album` (header, not fatal) + `get_album_items`. Playlist: `get_playlist` + `get_playlist_items(INDEX, ASC)`. Mix: **only** `get_mix_tracks` (no metadata call exists). Pages of 100, capped at 500; a page failing after some tracks keeps them and says so in the meta line. |
+| `LoadCollection` | Album: `get_album` (header, not fatal) + `get_album_items`. Playlist: `get_playlist` + `get_playlist_items(INDEX, ASC)`. Mix: `get_mix_info` (header, not fatal) + `get_mix_tracks`, concurrently. Pages of 100, capped at 500; a page failing after some tracks keeps them and says so in the meta line. |
 | `LoadLyrics` | `get_track_lyrics` → LRC parser. Timestamps ⇒ synced; otherwise "unsynced" mode (static text, Up/Down scroll). No lyrics / error ⇒ empty list. |
 | `Logout` | Delete session file. |
 
@@ -63,10 +63,10 @@ the single `Collection` screen (album/playlist/mix).
    `get_init_url()` also falls back to `urls[0]`, which is that `<BaseURL>` (a directory).
    Fetching either one earns `HTTP 403`. `tidal-api` unescapes the entities, joins the relative
    paths and never fetches a bare directory (`dash_url`/`dash_base` in `tidlers_backend`).
-10. **Mixes have no metadata call in 0.5.0**: `get_mix_tracks` returns the tracks only. The mix page
-    therefore takes its header from the Home card and keeps it (`CollectionScreen::set_collection`
-    never overwrites a header field with an empty one). If a later version adds a mix endpoint, only
-    `tidlers_backend/collection.rs::mix` changes.
+10. **Mix headers**: 0.5.0 had only `get_mix_tracks`, so a mix page lived on the Home card's
+    header. 0.7.0 adds `get_mix_info` (read from the mix's page). It runs alongside the tracks; if it
+    fails, the card's header stays (`CollectionScreen::set_collection` never overwrites a header
+    field with an empty one), which also covers a mix opened from somewhere without a card.
 11. **DASH means FLAC-in-fMP4**: for these tracks the service answers `audio/mp4` with
     `codecs="flac"` (init segment + `moof`/`mdat` fragments) even at `LOSSLESS`. The crate has no
     stream helper at all, so the app concatenates init + segments and symphonia's `isomp4`

@@ -62,8 +62,8 @@ pub struct Card {
 
 /// The header a collection page shows the moment it opens, taken from the card.
 ///
-/// It matters most for a mix: the service has no metadata call for mixes, so this is the only
-/// title and cover the page will ever have.
+/// It is shown until the backend answers, and it stays when the service sends no header (a mix
+/// whose page call failed).
 #[derive(Clone, Debug)]
 pub struct CollectionPreview {
     pub r: CollectionRef,
