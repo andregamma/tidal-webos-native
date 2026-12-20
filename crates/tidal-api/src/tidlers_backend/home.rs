@@ -172,7 +172,7 @@ fn card(item: &Value) -> Option<Card> {
                     .and_then(Value::as_str)
                     .map(str::to_string),
                 play: None,
-                // The service has no metadata call for a mix: this card is the page's header too.
+                // The page shows this card's header until the mix's own one arrives.
                 open: Some(CollectionRef::Mix(id.to_string())),
             })
         }

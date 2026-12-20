@@ -109,7 +109,7 @@ pub enum Evt {
     Home(Vec<Shelf>),
     Liked(Vec<Track>),
     /// A collection page finished loading. Empty header fields keep what the page already shows
-    /// (a mix gets its header from the Home card).
+    /// (the card's header, when the service's header call failed).
     Collection(Collection),
     /// The collection could not be loaded; the page shows this instead of a skeleton.
     CollectionFailed(String),

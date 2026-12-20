@@ -1,9 +1,9 @@
 //! Album, playlist and mix pages.
 //!
 //! The three look the same in the UI and are fetched differently: an album by its numeric id, a
-//! playlist by UUID in index order, and a mix by its hexadecimal id — for which `tidlers` 0.5.0 has
-//! **only** an items call (`get_mix_tracks`), no metadata. A mix page therefore keeps the header it
-//! was opened with, which came from the Home card.
+//! playlist by UUID in index order, and a mix by its hexadecimal id. A mix's header comes from its
+//! page (`get_mix_info`, since tidlers 0.7.0) and its tracks from `get_mix_tracks`; when the header
+//! call fails the page keeps the one it was opened with (a Home card, or the artist page).
 //!
 //! Everything here goes through the crate's own client: no raw requests, unlike `home::fetch`,
 //! because the models for these three are stable enough (`Track` is what the UI needs).
@@ -134,13 +134,28 @@ async fn playlist(client: &TidalClient, uuid: String) -> Result<Collection, Stri
 }
 
 async fn mix(client: &TidalClient, id: String) -> Result<Collection, String> {
-    // No metadata endpoint in tidlers 0.5.0: the header stays what the Home card provided.
+    // The header comes from the mix page; the tracks from the items call. Both run at once, and a
+    // missing header only means the page keeps the one it was opened with (a Home card).
+    let (info, tracks) = tokio::join!(client.get_mix_info(id.clone()), mix_tracks(client, &id));
+    let (mut c, total, error) = tracks;
+    match info {
+        Ok(m) => {
+            c.title = m.title;
+            c.subtitle = m.sub_title.unwrap_or_default();
+            c.art = m.image.as_deref().and_then(cover_url);
+        }
+        Err(e) => diag::log(&format!("collection: mix {id} header failed: {}", describe(&e))),
+    }
+    finish("mix", c, None, total, None, error)
+}
+
+async fn mix_tracks(client: &TidalClient, id: &str) -> (Collection, Option<u64>, Option<String>) {
     let mut c = empty();
     let mut total = None;
     let mut offset = 0u32;
     let mut error = None;
     while c.tracks.len() < MAX_TRACKS {
-        let page = match client.get_mix_tracks(id.clone(), Some(PAGE), Some(offset)).await {
+        let page = match client.get_mix_tracks(id.to_string(), Some(PAGE), Some(offset)).await {
             Ok(p) => p,
             Err(e) => {
                 error = Some(describe(&e));
@@ -155,7 +170,7 @@ async fn mix(client: &TidalClient, id: String) -> Result<Collection, String> {
         }
         offset += PAGE;
     }
-    finish("mix", c, None, total, None, error)
+    (c, total, error)
 }
 
 /// Fill the meta line and decide whether a failure still leaves a usable page.
