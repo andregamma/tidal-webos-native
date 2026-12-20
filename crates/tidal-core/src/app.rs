@@ -5,7 +5,7 @@ use crate::i18n;
 use crate::images::Images;
 use crate::input::Key;
 use crate::quality::Quality;
-use crate::model::{CollectionPreview, Track};
+use crate::model::{CollectionPreview, CollectionRef, Track};
 use crate::queue::Queue;
 use crate::screens::{
     collection::CollectionScreen, home::HomeScreen, liked::LikedScreen, login::LoginScreen,
@@ -36,6 +36,24 @@ enum Focus {
     /// The mini bar (play/pause, open player).
     Bar,
 }
+
+/// A page pushed on top of a sidebar page (an album, an artist...). Each keeps its own screen, so
+/// Back shows the page below exactly as it was left, without loading it again.
+enum Page {
+    Collection(CollectionScreen),
+}
+
+impl Page {
+    fn route(&self) -> Route {
+        match self {
+            Page::Collection(_) => Route::Collection,
+        }
+    }
+}
+
+/// Deepest the page stack gets; opening one more forgets the oldest (Back then reaches the sidebar
+/// page sooner). Each page holds its loaded list, so this bounds memory on a TV.
+const MAX_PAGES: usize = 8;
 
 /// The "close the app?" question Back opens on the sidebar.
 ///
@@ -69,10 +87,10 @@ pub struct App {
     login: LoginScreen,
     home: HomeScreen,
     liked: LikedScreen,
-    /// Album, playlist and mix pages (one screen; the backend differs).
-    collection: CollectionScreen,
-    /// Where Back from a collection returns to.
-    collection_from: Route,
+    /// Pages stacked on `base` (albums, playlists, mixes...), the last one on screen. Back pops one.
+    pages: Vec<Page>,
+    /// The sidebar page (Home, Liked, Settings) under the stack: where Back from the last page goes.
+    base: Route,
     /// The list the current track was started from; playback continues through it.
     queue: Option<Queue>,
     player: PlayerScreen,
@@ -106,8 +124,8 @@ impl App {
             login: LoginScreen::default(),
             home: HomeScreen::default(),
             liked: LikedScreen::default(),
-            collection: CollectionScreen::default(),
-            collection_from: Route::Home,
+            pages: Vec::new(),
+            base: Route::Home,
             queue: None,
             player: PlayerScreen::new(),
             settings: SettingsScreen::default(),
@@ -132,15 +150,15 @@ impl App {
             Start::Liked => app.enter_main(Route::Liked),
             Start::Settings => app.enter_main(Route::Settings),
             Start::Collection => {
-                app.collection.open(CollectionPreview {
+                let mut page = CollectionScreen::default();
+                page.open(CollectionPreview {
                     r: crate::model::CollectionRef::Album(0),
                     title: "Album".into(),
                     subtitle: String::new(),
                     art: None,
                     art_seed: 0,
                 });
-                app.goto(Route::Collection);
-                app.focus = Focus::Content;
+                app.push_page(Page::Collection(page));
             }
         }
         app
@@ -212,12 +230,59 @@ impl App {
     }
 
     /// The page Back in the player returns to. Never the player itself or login: a stale value
-    /// would make Back go nowhere (or ask for a sign-in), so it falls back to Home.
+    /// would make Back go nowhere (or ask for a sign-in), so it falls back to Home. A stacked page
+    /// that is gone (the stack was left meanwhile) means the page under it.
     fn back_target(&self) -> Route {
         match self.return_to {
             Route::Player | Route::Login => Route::Home,
+            r if is_stacked(r) => self.top_route(),
             r => r,
         }
+    }
+
+    /// What is on screen when no full-screen route (player, login) covers it.
+    fn top_route(&self) -> Route {
+        self.pages.last().map_or(self.base, Page::route)
+    }
+
+    /// Open a page on top of the current one. From a sidebar page the stack starts afresh.
+    fn push_page(&mut self, page: Page) {
+        if !is_stacked(self.route) {
+            self.pages.clear();
+            if !matches!(self.route, Route::Player | Route::Login) {
+                self.base = self.route;
+            }
+        }
+        if self.pages.len() >= MAX_PAGES {
+            self.pages.remove(0);
+        }
+        let route = page.route();
+        self.pages.push(page);
+        self.goto(route);
+        self.focus = Focus::Content;
+    }
+
+    /// Back from a stacked page: the one below, or the sidebar page under the stack.
+    fn pop_page(&mut self) {
+        self.pages.pop();
+        let route = self.top_route();
+        self.goto(route);
+    }
+
+    /// The collection page on screen, if that is what is on top.
+    fn top_collection(&mut self) -> Option<&mut CollectionScreen> {
+        match self.pages.last_mut() {
+            Some(Page::Collection(c)) => Some(c),
+            _ => None,
+        }
+    }
+
+    /// Where a loaded collection goes: the newest page showing it (it may no longer be on top).
+    fn collection_for(&mut self, r: &CollectionRef) -> Option<&mut CollectionScreen> {
+        self.pages.iter_mut().rev().find_map(|p| match p {
+            Page::Collection(c) if c.showing() == Some(r) => Some(c),
+            _ => None,
+        })
     }
 
     fn has_track(&self) -> bool {
@@ -311,6 +376,11 @@ impl App {
     }
 
     fn goto(&mut self, route: Route) {
+        // A sidebar page is a new root: whatever was stacked on the old one is dropped.
+        if matches!(route, Route::Home | Route::Liked | Route::Settings) {
+            self.pages.clear();
+            self.base = route;
+        }
         self.route = route;
         self.fade.snap(0.0);
         self.fade.set(1.0);
@@ -355,8 +425,16 @@ impl App {
                 }
                 Evt::Home(shelves) => self.home.set_shelves(shelves),
                 Evt::Liked(tracks) => self.liked.set_tracks(tracks),
-                Evt::Collection(c) => self.collection.set_collection(c),
-                Evt::CollectionFailed(m) => self.collection.set_failed(m),
+                Evt::Collection(r, c) => {
+                    if let Some(page) = self.collection_for(&r) {
+                        page.set_collection(c);
+                    }
+                }
+                Evt::CollectionFailed(r, m) => {
+                    if let Some(page) = self.collection_for(&r) {
+                        page.set_failed(m);
+                    }
+                }
                 Evt::Account(account) => self.settings.set_account(account),
                 Evt::Lyrics { track_id, lines, synced } => self.player.set_lyrics(track_id, lines, synced),
                 Evt::StreamInfo(i) => self.player.set_stream_info(i),
@@ -453,7 +531,10 @@ impl App {
                     let action = match self.route {
                         Route::Home => self.home.on_key(k),
                         Route::Settings => self.settings.on_key(k),
-                        Route::Collection => self.collection.on_key(k),
+                        Route::Collection => match self.top_collection() {
+                            Some(c) => c.on_key(k),
+                            None => Action::None,
+                        },
                         _ => self.liked.on_key(k),
                     };
                     match action {
@@ -463,21 +544,18 @@ impl App {
                         | Action::CancelLogin
                         | Action::Continue
                         | Action::Transport(_) => {}
-                        // Only a collection page returns this: it is a page stacked on another one,
-                        // so Back pops it instead of opening the sidebar.
+                        // Only a stacked page returns this: Back pops it instead of opening the sidebar.
                         Action::Back => {
-                            if self.route == Route::Collection {
-                                let r = self.collection_from;
-                                self.goto(r);
+                            if is_stacked(self.route) {
+                                self.pop_page();
                             }
                         }
                         Action::OpenCollection(p) => {
                             let r = p.r.clone();
-                            self.collection_from = self.route;
-                            self.collection.open(p);
+                            let mut page = CollectionScreen::default();
+                            page.open(p);
                             self.send(Cmd::LoadCollection(r));
-                            self.goto(Route::Collection);
-                            self.focus = Focus::Content;
+                            self.push_page(Page::Collection(page));
                         }
                         Action::Toast(m) => self.toast = Some((m, 3.0)),
                         Action::SetLocale(code) => self.change_locale(code),
@@ -534,14 +612,18 @@ impl App {
         match self.route {
             Route::Home => self.home.update(dt),
             Route::Liked => self.liked.update(dt),
-            Route::Collection => self.collection.update(dt),
+            Route::Collection => self.update_top_page(dt),
             Route::Settings => self.settings.update(dt),
             Route::Player | Route::Login => {}
         }
         let inset = if self.has_track() { minibar::RESERVED } else { 0.0 };
         self.home.set_bottom_inset(inset);
         self.liked.set_bottom_inset(inset);
-        self.collection.set_bottom_inset(inset);
+        for page in &mut self.pages {
+            match page {
+                Page::Collection(c) => c.set_bottom_inset(inset),
+            }
+        }
         self.settings.set_bottom_inset(inset);
         self.minibar.update(dt, self.bar_available());
         if self.focus == Focus::Bar && !self.bar_available() {
@@ -551,13 +633,20 @@ impl App {
         if self.route == Route::Player {
             self.home.update(dt);
             self.liked.update(dt);
-            self.collection.update(dt);
+            self.update_top_page(dt);
         }
         if let Some((_, t)) = &mut self.toast {
             *t -= dt;
             if *t <= 0.0 {
                 self.toast = None;
             }
+        }
+    }
+
+    fn update_top_page(&mut self, dt: f32) {
+        match self.pages.last_mut() {
+            Some(Page::Collection(c)) => c.update(dt),
+            None => {}
         }
     }
 
@@ -570,7 +659,10 @@ impl App {
             Route::Login => self.login.view(out, &cx),
             Route::Home => self.home.view(out, &cx, content_focused),
             Route::Liked => self.liked.view(out, &cx, content_focused),
-            Route::Collection => self.collection.view(out, &cx, content_focused),
+            Route::Collection => match self.pages.last() {
+                Some(Page::Collection(c)) => c.view(out, &cx, content_focused),
+                None => {}
+            },
             Route::Player => self.player.view(out, &cx),
             Route::Settings => self.settings.view(out, &cx, content_focused),
         }
@@ -632,6 +724,11 @@ impl App {
 }
 
 /// `HI_RES_LOSSLESS` is the tier this app exists for: anything else is "not HiRes".
+/// Routes that live on the page stack (as opposed to the sidebar pages and full-screen routes).
+fn is_stacked(route: Route) -> bool {
+    matches!(route, Route::Collection)
+}
+
 fn is_hi_res(quality: &str) -> bool {
     let q = quality.to_ascii_uppercase();
     q.contains("HI_RES") || q.contains("HIRES")
@@ -1012,7 +1109,7 @@ mod tests {
     fn a_collection_page_lists_plays_and_goes_back() {
         let (mut app, be) = collection_app();
         press(&mut app, Key::Ok);
-        be.tx.send(Evt::Collection(album_page(2))).unwrap();
+        be.tx.send(Evt::Collection(CollectionRef::Album(9), album_page(2))).unwrap();
         settle(&mut app);
         assert!(texts(&app).contains(&"Title1".to_string()), "tracks are drawn");
 
@@ -1031,9 +1128,99 @@ mod tests {
     fn a_failed_collection_shows_the_message_and_still_goes_back() {
         let (mut app, be) = collection_app();
         press(&mut app, Key::Ok);
-        be.tx.send(Evt::CollectionFailed("Could not open this collection".into())).unwrap();
+        be.tx.send(Evt::CollectionFailed(CollectionRef::Album(9), "Could not open this collection".into())).unwrap();
         settle(&mut app);
         assert!(texts(&app).iter().any(|s| s.contains("Could not open this collection")));
+        press(&mut app, Key::Back);
+        assert_eq!(app.route(), Route::Home);
+    }
+
+    // ---- the page stack ------------------------------------------------------------------
+
+    /// Push a collection page the way an artist page will (there is no in-page link yet).
+    fn push_playlist(app: &mut App, uuid: &str) {
+        let mut page = CollectionScreen::default();
+        page.open(CollectionPreview {
+            r: CollectionRef::Playlist(uuid.into()),
+            title: uuid.into(),
+            subtitle: String::new(),
+            art: None,
+            art_seed: 0,
+        });
+        app.push_page(Page::Collection(page));
+    }
+
+    fn top_title(app: &App) -> Option<String> {
+        match app.pages.last() {
+            Some(Page::Collection(c)) => c.showing().map(|r| format!("{r:?}")),
+            None => None,
+        }
+    }
+
+    #[test]
+    fn back_walks_down_the_page_stack_to_the_sidebar_page() {
+        let (mut app, _be) = collection_app();
+        press(&mut app, Key::Ok);
+        push_playlist(&mut app, "p1");
+        assert_eq!(top_title(&app).as_deref(), Some(r#"Playlist("p1")"#));
+        press(&mut app, Key::Back);
+        assert_eq!(app.route(), Route::Collection);
+        assert_eq!(top_title(&app).as_deref(), Some("Album(9)"));
+        press(&mut app, Key::Back);
+        assert_eq!(app.route(), Route::Home);
+        assert!(app.pages.is_empty());
+    }
+
+    #[test]
+    fn an_answer_for_a_page_below_lands_there_and_survives_going_back() {
+        let (mut app, be) = collection_app();
+        press(&mut app, Key::Ok);
+        push_playlist(&mut app, "p1");
+        // The album's tracks arrive while the playlist is on top: they must not fill it.
+        be.tx.send(Evt::Collection(CollectionRef::Album(9), album_page(2))).unwrap();
+        settle(&mut app);
+        assert!(!texts(&app).iter().any(|s| s == "Title1"));
+        press(&mut app, Key::Back);
+        settle(&mut app);
+        assert!(texts(&app).iter().any(|s| s == "Title1"), "the album page kept its tracks");
+    }
+
+    #[test]
+    fn a_sidebar_page_drops_the_stack() {
+        let (mut app, _be) = collection_app();
+        press(&mut app, Key::Ok);
+        push_playlist(&mut app, "p1");
+        press(&mut app, Key::Left); // sidebar
+        press(&mut app, Key::Down); // Liked
+        press(&mut app, Key::Ok);
+        assert_eq!(app.route(), Route::Liked);
+        assert!(app.pages.is_empty());
+    }
+
+    #[test]
+    fn the_stack_is_bounded_and_forgets_the_oldest_page() {
+        let (mut app, _be) = collection_app();
+        press(&mut app, Key::Ok);
+        for i in 0..MAX_PAGES + 3 {
+            push_playlist(&mut app, &format!("p{i}"));
+        }
+        assert_eq!(app.pages.len(), MAX_PAGES);
+        for _ in 0..MAX_PAGES {
+            app.back_guard = 0.0;
+            press(&mut app, Key::Back);
+        }
+        assert_eq!(app.route(), Route::Home);
+    }
+
+    #[test]
+    fn back_from_the_player_skips_a_page_that_is_gone() {
+        let (mut app, be) = collection_app();
+        press(&mut app, Key::Ok);
+        be.tx.send(Evt::Collection(CollectionRef::Album(9), album_page(2))).unwrap();
+        settle(&mut app);
+        press(&mut app, Key::Ok); // play: the player opens over the album
+        assert_eq!(app.route(), Route::Player);
+        app.pages.clear(); // as if the stack had been left from the player
         press(&mut app, Key::Back);
         assert_eq!(app.route(), Route::Home);
     }
@@ -1042,7 +1229,7 @@ mod tests {
     fn down_past_the_last_track_of_a_collection_reaches_the_mini_bar() {
         let (mut app, be) = collection_app();
         press(&mut app, Key::Ok);
-        be.tx.send(Evt::Collection(album_page(1))).unwrap();
+        be.tx.send(Evt::Collection(CollectionRef::Album(9), album_page(1))).unwrap();
         settle(&mut app);
         press(&mut app, Key::Ok); // play the only track
         press(&mut app, Key::Back);
@@ -1055,7 +1242,7 @@ mod tests {
     fn a_collection_keeps_playing_after_the_track_ends() {
         let (mut app, be) = collection_app();
         press(&mut app, Key::Ok); // open the album page
-        be.tx.send(Evt::Collection(album_page(3))).unwrap();
+        be.tx.send(Evt::Collection(CollectionRef::Album(9), album_page(3))).unwrap();
         settle(&mut app);
         press(&mut app, Key::Ok); // play the first row
         assert_eq!(app.player.track_id(), Some(1));
@@ -1073,7 +1260,7 @@ mod tests {
     fn the_last_track_of_a_collection_ends_playback() {
         let (mut app, be) = collection_app();
         press(&mut app, Key::Ok);
-        be.tx.send(Evt::Collection(album_page(1))).unwrap();
+        be.tx.send(Evt::Collection(CollectionRef::Album(9), album_page(1))).unwrap();
         settle(&mut app);
         press(&mut app, Key::Ok);
         press(&mut app, Key::Back);

@@ -73,8 +73,12 @@ highlight, row layout, culling, bottom inset) is `widgets/tracklist.rs`, shared 
 screens differ only in their header, their empty state and what Back does. The page opens **immediately** with the header from
 the card (a `CollectionPreview`) and a skeleton list; `Evt::Collection` fills the tracks and only
 overwrites a header field the service actually sent (`set_collection`). A mix's header comes from
-`get_mix_info` (tidlers 0.7.0); when that call fails, the card's title, subtitle and image stay. Back pops to the page that opened the collection
-(`collection_from`), while Left still goes to the sidebar; playing a row sends `Cmd::Play` and sets
+`get_mix_info` (tidlers 0.7.0); when that call fails, the card's title, subtitle and image stay. Pages opened from content (collections, and the artist page) are
+**stacked** on the sidebar page they started from (`App::pages` over `App::base`): each keeps its own
+screen, so Back pops to the page below exactly as it was left, without reloading it. Choosing a
+sidebar entry drops the stack, and it is capped at 8 pages (the oldest is forgotten). Backend answers
+carry the ref they were asked for (`Evt::Collection(ref, ..)`) and land on the page showing it, even
+when it is no longer on top. Left still goes to the sidebar; playing a row sends `Cmd::Play` and sets
 `return_to = Collection`, so Back from the player comes back here. The backend pages at 100 tracks
 (the API's limit) and stops at 500, saying so in the meta line; a page that fails after some tracks
 arrived keeps them and logs the error.

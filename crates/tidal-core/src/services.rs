@@ -110,9 +110,11 @@ pub enum Evt {
     Liked(Vec<Track>),
     /// A collection page finished loading. Empty header fields keep what the page already shows
     /// (the card's header, when the service's header call failed).
-    Collection(Collection),
+    /// Carries the ref it was asked for, so it lands on the page that asked even if others were
+    /// opened meanwhile.
+    Collection(CollectionRef, Collection),
     /// The collection could not be loaded; the page shows this instead of a skeleton.
-    CollectionFailed(String),
+    CollectionFailed(CollectionRef, String),
     Account(Account),
     /// `synced = false` means plain text without usable timestamps.
     Lyrics { track_id: u64, lines: Vec<LyricLine>, synced: bool },
