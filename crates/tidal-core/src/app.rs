@@ -310,6 +310,18 @@ impl App {
         let open = self.pages.iter().rposition(|pg| matches!(pg, Page::Artist(a) if a.showing() == Some(p.id)));
         if let Some(i) = open {
             self.pages.truncate(i + 1);
+            // A page that failed to load is asked for again: going back to it is the retry.
+            let id = p.id;
+            let retry = match self.pages.last_mut() {
+                Some(Page::Artist(a)) if a.is_failed() => {
+                    a.open(p);
+                    true
+                }
+                _ => false,
+            };
+            if retry {
+                self.send(Cmd::LoadArtist(id));
+            }
             self.goto(Route::Artist);
             self.focus = Focus::Content;
             return;
@@ -337,18 +349,20 @@ impl App {
         self.goto(route);
     }
 
-    /// Where a loaded collection goes: the newest page showing it (it may no longer be on top).
-    fn collection_for(&mut self, r: &CollectionRef) -> Option<&mut CollectionScreen> {
-        self.pages.iter_mut().rev().find_map(|p| match p {
-            Page::Collection(c) if c.showing() == Some(r) => Some(c.as_mut()),
+    /// Where a loaded collection goes: every page showing it that is still waiting (it may no
+    /// longer be on top, and the same album can be stacked twice). A page already filled keeps its
+    /// list and selection.
+    fn collections_for<'a>(&'a mut self, r: &'a CollectionRef) -> impl Iterator<Item = &'a mut CollectionScreen> {
+        self.pages.iter_mut().filter_map(move |p| match p {
+            Page::Collection(c) if c.is_loading() && c.showing() == Some(r) => Some(c.as_mut()),
             _ => None,
         })
     }
 
-    /// Where a loaded artist goes: the newest page showing it.
-    fn artist_for(&mut self, id: u64) -> Option<&mut ArtistScreen> {
-        self.pages.iter_mut().rev().find_map(|p| match p {
-            Page::Artist(a) if a.showing() == Some(id) => Some(a.as_mut()),
+    /// Where a loaded artist goes: every page showing it that is still waiting.
+    fn artists_for(&mut self, id: u64) -> impl Iterator<Item = &mut ArtistScreen> {
+        self.pages.iter_mut().filter_map(move |p| match p {
+            Page::Artist(a) if a.is_loading() && a.showing() == Some(id) => Some(a.as_mut()),
             _ => None,
         })
     }
@@ -505,23 +519,23 @@ impl App {
                 Evt::Home(shelves) => self.home.set_shelves(shelves),
                 Evt::Liked(tracks) => self.liked.set_tracks(tracks),
                 Evt::Collection(r, c) => {
-                    if let Some(page) = self.collection_for(&r) {
-                        page.set_collection(c);
+                    for page in self.collections_for(&r) {
+                        page.set_collection(c.clone());
                     }
                 }
                 Evt::CollectionFailed(r, m) => {
-                    if let Some(page) = self.collection_for(&r) {
-                        page.set_failed(m);
+                    for page in self.collections_for(&r) {
+                        page.set_failed(m.clone());
                     }
                 }
                 Evt::Artist(id, a) => {
-                    if let Some(page) = self.artist_for(id) {
-                        page.set_artist(a);
+                    for page in self.artists_for(id) {
+                        page.set_artist(a.clone());
                     }
                 }
                 Evt::ArtistFailed(id, m) => {
-                    if let Some(page) = self.artist_for(id) {
-                        page.set_failed(m);
+                    for page in self.artists_for(id) {
+                        page.set_failed(m.clone());
                     }
                 }
                 Evt::Account(account) => self.settings.set_account(account),
@@ -1400,6 +1414,44 @@ mod tests {
         assert_eq!(app.route(), Route::Artist);
         assert_eq!(app.pages.len(), 1, "the album was closed, no second artist page");
         assert!(!be.rx.try_iter().any(|c| matches!(c, Cmd::LoadArtist(_))), "the page was not loaded again");
+    }
+
+    #[test]
+    fn going_back_to_an_artist_that_failed_loads_it_again() {
+        let (app_side, be) = channel_pair();
+        let mut app = App::new(app_side, Theme::default(), Start::Home);
+        let artist_card = Card { title: "Band".into(), art_seed: 5, artist: Some(5), ..Card::default() };
+        be.tx.send(Evt::Home(vec![Shelf { title: "S".into(), cards: vec![artist_card] }])).unwrap();
+        settle(&mut app);
+        press(&mut app, Key::Ok);
+        be.tx.send(Evt::ArtistFailed(5, "boom".into())).unwrap();
+        settle(&mut app);
+        push_playlist(&mut app, "p1");
+        let _ = be.rx.try_iter().count();
+        app.open_artist_page(crate::model::ArtistPreview { id: 5, name: "Band".into(), art: None, art_seed: 5 });
+        assert_eq!(app.pages.len(), 1);
+        assert!(be.rx.try_iter().any(|c| matches!(c, Cmd::LoadArtist(5))), "asked again");
+        be.tx.send(Evt::Artist(5, crate::model::Artist { name: "Band".into(), top: vec![track(1)], ..Default::default() })).unwrap();
+        settle(&mut app);
+        assert!(!texts(&app).iter().any(|s| s.contains("boom")));
+    }
+
+    #[test]
+    fn the_same_album_stacked_twice_fills_both_copies() {
+        let (mut app, be) = collection_app();
+        press(&mut app, Key::Ok); // album 9, loading
+        let mut again = CollectionScreen::default();
+        again.open(CollectionPreview { r: CollectionRef::Album(9), title: "A".into(), subtitle: String::new(), art: None, art_seed: 9 });
+        app.push_page(Page::Collection(Box::new(again)));
+        be.tx.send(Evt::Collection(CollectionRef::Album(9), album_page(3))).unwrap();
+        be.tx.send(Evt::Collection(CollectionRef::Album(9), album_page(3))).unwrap();
+        settle(&mut app);
+        for p in &app.pages {
+            match p {
+                Page::Collection(c) => assert!(!c.is_loading(), "a copy was left loading"),
+                _ => unreachable!(),
+            }
+        }
     }
 
     #[test]
