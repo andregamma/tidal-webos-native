@@ -29,7 +29,7 @@ gained `synced`, `Action::Toast`, and the player has an unsynced lyrics mode. Co
 `Card.open: Option<CollectionRef>`, `Cmd::LoadCollection`, `Evt::{Collection, CollectionFailed}` and
 the single `Collection` screen (album/playlist/mix).
 
-## Findings from reading the crate (0.5.0)
+## Findings from reading the crate (0.5.0, updated for 0.7.0)
 1. **It embeds default client credentials** (base64-obfuscated in `auth/credentials.rs`), and two different
    pairs: one for `with_oauth()` (device code) and one inside `PkceConfig::try_default()` (PKCE). The device
    flow keeps the embedded pair. The PKCE flow is switched to the client named by `TIDAL_CLIENT_ID` /
@@ -45,8 +45,9 @@ the single `Collection` screen (album/playlist/mix).
    deserialize; then you get a toast "Could not load Home" and the skeleton stays.
    Album/playlist/mix cards now open a `Collection` page (see `LoadCollection`); **artist** cards
    still only toast, since there is no artist page.
-6. `LyricsResponse` has a single `lyrics: String`. Synced lyrics only work if that text is
-   LRC; if the service sends timestamps in another field the crate does not expose it.
+6. `LyricsResponse` (0.7.0) has `subtitles` (timed LRC) and `lyrics` (plain text), both optional.
+   The backend parses `subtitles` first and falls back to `lyrics`; 0.5.0 exposed only `lyrics`, so
+   synced lyrics rarely showed up before the upgrade.
 7. TLS: `reqwest 0.13` default features ⇒ rustls + **aws-lc-rs** (C build). It compiles
    natively here. Cross-compiling to the webOS ARM target is **not tested** and is the
    main M4 risk. The crate is edition 2024 (Rust ≥ 1.85; our lockfile needs ≥ 1.88).
@@ -56,8 +57,9 @@ the single `Collection` screen (album/playlist/mix).
    both live outside the library's API. `client_unique_key` is regenerated on every
    `TidalAuth::with_pkce()`, and `refresh_access_token` only uses the PKCE credentials while
    `pkce_login` is set — hence the flow is saved with the token (`docs/auth.md`).
-9. **DASH manifests (HiRes)**: the crate parses the MPD with quick-xml but keeps the *raw*
-   attribute values, so the URLs arrive with `&amp;` still in them and relative to `<BaseURL>`;
+9. **DASH manifests (HiRes)**: up to 0.5.0 the crate kept the *raw* MPD attribute values, so the
+   URLs arrived with `&amp;` still in them (0.7.0 decodes the entities; our unescape is now a no-op
+   kept as a guard). They are still relative to `<BaseURL>`;
    `get_init_url()` also falls back to `urls[0]`, which is that `<BaseURL>` (a directory).
    Fetching either one earns `HTTP 403`. `tidal-api` unescapes the entities, joins the relative
    paths and never fetches a bare directory (`dash_url`/`dash_base` in `tidlers_backend`).
@@ -88,3 +90,31 @@ the single `Collection` screen (album/playlist/mix).
 2. Confirm Liked songs and Lyrics load and Home deserializes (toasts tell you).
 3. Confirm the crate cross-compiles with the NDK (aws-lc, `docs/webos.md`). If it does not, fork it
    with another TLS backend rather than reintroducing a local-only backend.
+
+## Upgrade 0.5.0 → 0.7.0
+
+Checked by building `tidal-api` (also with `--features webos`) against 0.7.0 and by a read-only
+spike against the real service (three artists, PKCE session, country BR). What changed for us:
+
+* **Breaking, fixed:** pagination arguments are `u32` (were `u64`); playlist items are
+  `PlaylistMedia::{Track, Video}` (videos are skipped); `LyricsResponse` fields are optional.
+* **Behaviour:** a 401 now arrives as `RequestClientError::StatusCode` with the response body, no
+  longer as `Unauthorized`; `is_rejected` already treated both as a refusal. A playbackinfo answer
+  without `manifest` is an error instead of a panic in the backend thread. The favourites call
+  sends `offset` (0.5.0 misspelled it `ofset`, so paging was ignored). A new session's
+  `timeOffset` is the local UTC offset instead of `+00:00`.
+* **Unchanged:** auth flows, the saved-session format, reqwest/TLS. The lockfile only gains
+  `chrono` and `iana-time-zone`.
+* **New and used here:** `get_artist_albums_filtered` (`ALBUMS`, `EPSANDSINGLES`,
+  `COMPILATIONS`), `get_mix_info`, and the OpenAPI v2 `get_artist_profile`.
+
+Findings of the artist spike (real service, not re-checked on every run):
+
+* `get_artist_albums` without a filter returns albums only. `COMPILATIONS` is what the web app
+  calls "Appears on" (other artists' releases), not the artist's own compilations.
+* The `ALBUMS` list repeats editions (explicit/clean, quality variants, deluxe) with the same
+  title and date; the backend collapses them.
+* v1 `/artists/{id}/bio` answers 404 when there is no biography. v2 `get_artist_profile` returns
+  the same text (with `[wimpLink]` markup) and simply omits it when there is none.
+* v2 `relationships/tracks` is not in popularity order, so top tracks stay on v1 `toptracks`.
+* Not tested: the device-code token against OpenAPI v2 (the backend falls back to v1).
