@@ -161,6 +161,16 @@ impl ArtistScreen {
         self.loading = true;
     }
 
+    /// Still waiting for the backend's answer.
+    pub fn is_loading(&self) -> bool {
+        self.loading
+    }
+
+    /// The load failed (the page shows the message).
+    pub fn is_failed(&self) -> bool {
+        self.failed.is_some()
+    }
+
     /// The artist this page was opened for (backend answers are matched against it).
     pub fn showing(&self) -> Option<u64> {
         self.preview.as_ref().map(|p| p.id)

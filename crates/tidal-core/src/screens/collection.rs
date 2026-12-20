@@ -97,6 +97,11 @@ impl CollectionScreen {
         self.list.set_bottom_inset(px);
     }
 
+    /// Still waiting for the backend's answer.
+    pub fn is_loading(&self) -> bool {
+        self.loading
+    }
+
     /// The collection this page was opened for (backend answers are matched against it).
     pub fn showing(&self) -> Option<&CollectionRef> {
         self.preview.as_ref().map(|p| &p.r)

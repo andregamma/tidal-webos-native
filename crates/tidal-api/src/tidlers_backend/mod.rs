@@ -178,6 +178,12 @@ async fn favorites(client: &TidalClient) -> Result<Vec<Track>, TidalError> {
 }
 
 /// Only a definitive "your credentials/refresh token are bad" answer counts.
+/// The lyrics text to parse: the timed one when it has something, else the plain one.
+fn pick_lyrics<'a>(subtitles: Option<&'a str>, lyrics: Option<&'a str>) -> Option<&'a str> {
+    let some = |s: Option<&'a str>| s.filter(|t| !t.trim().is_empty());
+    some(subtitles).or(some(lyrics))
+}
+
 fn is_rejected(e: &TidalError) -> bool {
     match e {
         TidalError::RequestClient(RequestClientError::StatusCode { status, .. }) => {
@@ -1155,8 +1161,9 @@ impl Backend {
         }
         let Some(client) = self.client.as_ref() else { return };
         let (lines, synced) = match self.rt.block_on(client.get_track_lyrics(id.to_string())) {
-            // `subtitles` is the timed (LRC) text; `lyrics` is plain text. Either can be missing.
-            Ok(r) => match r.subtitles.as_deref().or(r.lyrics.as_deref()) {
+            // `subtitles` is the timed (LRC) text; `lyrics` is plain text. Either can be missing or
+            // empty, and an empty one must not hide the other.
+            Ok(r) => match pick_lyrics(r.subtitles.as_deref(), r.lyrics.as_deref()) {
                 Some(text) => map::parse_lyrics(text),
                 None => (Vec::new(), true),
             },
@@ -1168,6 +1175,14 @@ impl Backend {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn empty_timed_lyrics_do_not_hide_the_plain_ones() {
+        assert_eq!(pick_lyrics(Some(""), Some("plain")), Some("plain"));
+        assert_eq!(pick_lyrics(Some("  \n"), Some("plain")), Some("plain"));
+        assert_eq!(pick_lyrics(Some("[00:01.00]x"), Some("plain")), Some("[00:01.00]x"));
+        assert_eq!(pick_lyrics(None, Some("")), None);
+    }
+
     use super::*;
 
     fn tmp(name: &str) -> PathBuf {
