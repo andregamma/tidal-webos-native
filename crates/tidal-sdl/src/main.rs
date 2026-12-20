@@ -73,6 +73,29 @@ fn rgba_png(bytes: &[u8]) -> Result<(Vec<u8>, u32, u32), String> {
     Ok((rgba, w, h))
 }
 
+/// What the renderer did over one second, for the `perf:` log line. The renderer resets its own
+/// counters every frame, so the frame loop adds them up here.
+#[derive(Default)]
+struct SecondStats {
+    max_draws: u32,
+    max_covers: u32,
+    atlas_uploads: u32,
+    atlas_kib: usize,
+    glyphs: u32,
+    cover_uploads: u32,
+    cover_kib: usize,
+}
+
+impl SecondStats {
+    fn add_frame(&mut self, r: &Renderer) {
+        self.max_draws = self.max_draws.max(r.draw_calls);
+        self.max_covers = self.max_covers.max(r.images_drawn);
+        self.atlas_uploads += r.atlas_uploads;
+        self.atlas_kib += r.atlas_kib;
+        self.glyphs += r.glyphs;
+    }
+}
+
 struct Opts {
     start: Start,
     size: Option<(u32, u32)>,
@@ -302,8 +325,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut hud = opts.hud || on_tv;
     let (mut last, mut fps_t, mut fps_n, mut fps) = (Instant::now(), Instant::now(), 0u32, 0.0f32);
     // Worst frame of the last second, `(phase, phase ms, frame ms)`: what "the app froze" has to be
-    // measured to be diagnosed, and on the TV the HUD is the only readout that needs no log.
+    // measured to be diagnosed, and on the TV the HUD is the only readout that needs no log. The
+    // frame time is wall clock (swap included), so a stall no phase accounts for still shows up.
     let mut worst = ("input", 0.0f32, 0.0f32);
+    let mut second = SecondStats::default();
     let mut frame = 0u32;
     let mut theme_poll = 0.0f32;
     let key_start = 40u32; // frames to wait for the first responses before scripted keys
@@ -392,6 +417,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     if source != (w, h) {
                         logf!("image {key:#x}: {}x{} decoded, stored {w}x{h}", source.0, source.1);
                     }
+                    second.cover_uploads += 1;
+                    second.cover_kib += rgb.len().div_ceil(1024);
                     renderer.upload_image(key, &rgb, w, h)
                 }
                 Some(tidal_img::Loaded::Failed { key, why }) => {
@@ -436,26 +463,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let t_gl = Instant::now();
         renderer.render(&list, app.theme.bg);
         let ms_gl = t_gl.elapsed().as_secs_f32() * 1000.0;
-        // A frame that takes a large part of a second is what a frozen app looks like from the sofa:
-        // it goes to the log with the breakdown, and the HUD keeps the phase of the worst frame of
-        // the last second.
-        let slow = [("input", ms_input), ("update", ms_update), ("draw", ms_draw), ("gl", ms_gl)]
-            .into_iter()
-            .max_by(|a, b| a.1.total_cmp(&b.1))
-            .unwrap_or(("input", 0.0));
-        let frame_ms = ms_input + ms_update + ms_draw + ms_gl;
-        if frame_ms > worst.2 {
-            worst = (slow.0, slow.1, frame_ms);
-        }
-        if frame_ms >= 400.0 {
-            logf!(
-                "frame: {frame_ms:.0} ms (input {ms_input:.0}, update {ms_update:.0}, draw {ms_draw:.0}, gl {ms_gl:.0}; {} keys, {} draws)",
-                keys.len(),
-                renderer.draw_calls
-            );
-        }
+        second.add_frame(&renderer);
 
         frame += 1;
+        let mut ms_sleep = 0.0;
         if shot {
             if frame >= total_frames {
                 let (px, w, h) = renderer.read_rgba();
@@ -464,9 +475,44 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 println!("saved {} ({}x{}, {} draw calls)", path.display(), w, h, renderer.draw_calls);
                 break;
             }
+            let t_sleep = Instant::now();
             thread::sleep(Duration::from_millis(16)); // keep real time for the backend
+            ms_sleep = t_sleep.elapsed().as_secs_f32() * 1000.0;
         }
+        // The swap is where a GLES driver does the work it deferred (texture conversion, shader
+        // variants) and where it waits for the compositor, so it is a phase of its own.
+        let t_swap = Instant::now();
         window.gl_swap_window();
+        let ms_swap = t_swap.elapsed().as_secs_f32() * 1000.0;
+
+        // A frame that takes a large part of a second is what a frozen app looks like from the sofa:
+        // it goes to the log with the breakdown, and the HUD keeps the phase of the worst frame of
+        // the last second. The frame is wall clock; `other` is whatever no phase accounts for.
+        let frame_ms = t_input.elapsed().as_secs_f32() * 1000.0 - ms_sleep;
+        let ms_other = (frame_ms - (ms_input + ms_update + ms_draw + ms_gl + ms_swap)).max(0.0);
+        let slow = [
+            ("input", ms_input),
+            ("update", ms_update),
+            ("draw", ms_draw),
+            ("gl", ms_gl),
+            ("swap", ms_swap),
+            ("other", ms_other),
+        ]
+        .into_iter()
+        .max_by(|a, b| a.1.total_cmp(&b.1))
+        .unwrap_or(("input", 0.0));
+        if frame_ms > worst.2 {
+            worst = (slow.0, slow.1, frame_ms);
+        }
+        if frame_ms >= 400.0 {
+            logf!(
+                "frame: {frame_ms:.0} ms (input {ms_input:.0}, update {ms_update:.0}, draw {ms_draw:.0}, gl {ms_gl:.0}, swap {ms_swap:.0}, other {ms_other:.0}; {} keys, {} draws, {} glyphs, {} atlas KiB)",
+                keys.len(),
+                renderer.draw_calls,
+                renderer.glyphs,
+                renderer.atlas_kib
+            );
+        }
 
         fps_n += 1;
         if fps_t.elapsed() >= Duration::from_secs(1) {
@@ -474,18 +520,24 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             if opts.hud || hud {
                 println!("{fps:.1} fps");
             }
-            // The HUD names the phase a slow frame went to; this says what that phase was doing
-            // (draw calls, glyph uploads, covers). One line a second is cheap enough to leave on.
+            // The HUD names the phase a slow frame went to; this says what the second was doing.
+            // Counts are totals over the second (the renderer's own counters are per frame), except
+            // draws and covers, which are the busiest frame's. One line a second is cheap enough.
             logf!(
-                "perf: {fps:.1} fps, worst frame {:.0} ms; {} draws, atlas {} uploads/{} KiB, {} glyphs, {} covers",
+                "perf: {fps:.1} fps, worst frame {:.0} ms ({} {:.0} ms); max {} draws, {} covers drawn; atlas {} uploads/{} KiB, {} glyphs; {} covers uploaded/{} KiB",
                 worst.2,
-                renderer.draw_calls,
-                renderer.atlas_uploads,
-                renderer.atlas_kib,
-                renderer.glyphs,
-                renderer.images_drawn
+                worst.0,
+                worst.1,
+                second.max_draws,
+                second.max_covers,
+                second.atlas_uploads,
+                second.atlas_kib,
+                second.glyphs,
+                second.cover_uploads,
+                second.cover_kib
             );
             worst = ("input", 0.0, 0.0);
+            second = SecondStats::default();
             fps_n = 0;
             fps_t = Instant::now();
         }

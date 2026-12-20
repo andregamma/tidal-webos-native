@@ -60,11 +60,15 @@ ci/webos-build.sh                     # -> dist/tidal-webos.ipk
   video/audio driver chosen, panics and errors. On the TV the same lines are **also** written to
   `/tmp/dev.tidalwebos.app/tide.log` — the data dir lives inside the app folder, which Developer Mode cannot
   pull from, so that copy is the one to fetch: `ares-pull --device tv /tmp/dev.tidalwebos.app/tide.log .`.
-  A frame over 400 ms is logged there as `frame: … ms (input …, update …, draw …, gl …)`, which is where to
-  look when the app stops answering for a while. Once a second there is also a
-  `perf: N fps, worst frame … ms; N draws, atlas N uploads/N KiB, N glyphs, N covers` line: the worst
-  frame of that second and what the frame was made of, so a slow `gl` phase can be told apart from a
-  slow `input`/`update` one.
+  Frames are timed by the wall clock, buffer swap included. A frame over 400 ms is logged there as
+  `frame: … ms (input …, update …, draw …, gl …, swap …, other …; …)`, which is where to look when the
+  app stops answering for a while: `swap` is the time spent in `SDL_GL_SwapWindow` (where a GLES driver
+  does deferred texture/shader work and waits for the compositor), `other` is wall time no phase
+  accounts for. Once a second there is also a `perf: N fps, worst frame … ms (<phase> … ms); max N
+  draws, N covers drawn; atlas N uploads/N KiB, N glyphs; N covers uploaded/N KiB` line: the worst
+  frame of that second, its slowest phase, and what the second did in total (atlas and cover uploads
+  are summed over the second, draws and covers drawn are the busiest frame's). A second with a low fps
+  and no slow phase means the time went outside the frame loop's phases.
 * **Credentials**: nothing to configure; sign-in uses the `tidlers` library's defaults (`docs/auth.md`).
 * The backend is always `tidlers`; there is no backend switch.
 
@@ -108,7 +112,8 @@ same exposure as the 0600 file on the desktop.
    in `remote.rs` for scancode 482. A platform close request (`SDL_QUIT`) is still treated as a Back
    press on the TV build (desktop: it exits), logged as `platform close request: treated as Back`.
    On the sidebar, Back opens the app's own "Fechar o aplicativo?" question; Back there cancels it.
-   The HUD also shows `slow <phase> <ms>`: the worst frame phase of the last second.
+   The HUD also shows `slow <phase> <ms>`: the slowest phase (`input`, `update`, `draw`, `gl`, `swap`,
+   `other`) of the worst frame of the last second.
 3. **No sound**: look for `audio: using driver ...` in the log; set `SDL_AUDIODRIVER` if SDL picked the wrong one.
 4. **Out of memory** on long lossless tracks (the stream is held in RAM; `requiredMemory` in appinfo is a guess).
 5. **`tidlers` / TLS**: `aws-lc` or glibc-2.12 symbol problems (more shims like `getauxval` may be needed),

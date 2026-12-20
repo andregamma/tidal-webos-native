@@ -85,9 +85,13 @@ These are reproduced on a real TV, so they are the current priority:
   platform close request (`SDL_QUIT`) is still treated as a Back press.
 * **A freeze of some seconds right after Home loads: under investigation.** Nothing on the frame
   thread blocks by design (network, decode and storage all run off it), so the TV build now measures
-  itself: the HUD shows `slow <phase> <ms>` — the worst of `input`, `update`, `draw` or `gl` in the
-  last second — and any frame over 400 ms goes to the log as `frame: … ms (input …, update …, draw
-  …, gl …)`. That line, plus the phase the HUD names, says which side to fix.
+  itself: the HUD shows `slow <phase> <ms>` — the worst of `input`, `update`, `draw`, `gl`, `swap`
+  (the buffer swap, where a GLES driver does deferred texture/shader work and waits for the
+  compositor) or `other` (wall time no phase accounts for) in the last second. Frames are timed by
+  the wall clock, and any frame over 400 ms goes to the log as `frame: … ms (input …, update …,
+  draw …, gl …, swap …, other …)`. The `perf:` line once a second adds up atlas uploads, glyphs
+  and cover uploads over that second. Those lines, plus the phase the HUD names, say which side to
+  fix.
 * **Lyrics do not follow playback**: the player only auto-scrolls when the lines carry LRC
   timestamps, and the service sends none, so the screen shows "Lyrics are not time-synced ·
   Up/Down to scroll" and stays still until you scroll it yourself.
