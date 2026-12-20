@@ -18,7 +18,7 @@ Code: `crates/tidal-api/src/tidlers_backend/` (`mod.rs` adapter, `map.rs` pure m
 | `StartLogin` | PKCE: the relay builds the sign-in page around the crate's own client and `redirect_uri` → `Evt::PkceLogin` (two QR codes) → the phone signs in and pastes the resulting address on the relay → `finish_pkce_login(...)`, then `subscription()` for the quality. Any failure → `Evt::FallbackOffered`. |
 | `StartLoginFallback` | `get_oauth_link()` → `Evt::LoginCode` (QR) → `wait_for_oauth(...)`. Library timeout → new code automatically (max 6). |
 | `CancelLogin` | Taken inside the PKCE wait: stops polling the relay without waiting for the timeout. |
-| `LoadLiked` | `get_collection_track_favorites(300, 0)` → `Track` (artists joined, version appended). **First page only.** |
+| `LoadLiked` | `get_collection_track_favorites`, pages of 100 up to 1000 tracks → `Track` (artists joined, version appended). A later page failing keeps what arrived. |
 | `LoadHome` | `get_home_feed(40)` → horizontal lists → shelves. Album/playlist/mix cards carry a `CollectionRef`; artists still only toast. |
 | `LoadCollection` | Album: `get_album` (header, not fatal) + `get_album_items`. Playlist: `get_playlist` + `get_playlist_items(INDEX, ASC)`. Mix: `get_mix_info` (header, not fatal) + `get_mix_tracks`, concurrently. Pages of 100, capped at 500; a page failing after some tracks keeps them and says so in the meta line. |
 | `LoadLyrics` | `get_track_lyrics` → LRC parser. Timestamps ⇒ synced; otherwise "unsynced" mode (static text, Up/Down scroll). No lyrics / error ⇒ empty list. |
