@@ -34,7 +34,7 @@ use std::{
     time::{Duration, Instant},
 };
 use tidal_core::i18n;
-use tidal_core::model::{Account, CollectionRef};
+use tidal_core::model::{Account, CollectionRef, Track};
 use tidal_core::quality::Quality;
 use tidal_core::services::{BackendSide, Cmd, Evt, PlayerCmd, StreamSource, StreamSpec};
 use tidlers::{
@@ -55,7 +55,9 @@ const MAX_CODE_REFRESHES: u32 = 6;
 /// Waits between attempts to restore the saved session when the service cannot be reached
 /// (right after power-on the TV's network is often not up yet): ~26 s in total.
 const RESTORE_RETRY_DELAYS_SECS: [u64; 4] = [2, 4, 8, 12];
-const FAVORITES_PAGE: u32 = 300;
+/// Liked songs are paged (the API's limit is 100 per call) and capped: a TV list stays bounded.
+const FAVORITES_PAGE: u32 = 100;
+const FAVORITES_MAX: usize = 1000;
 /// Wait between relay polls, taken in small steps so a cancel is noticed within one of them.
 const POLL_STEP: Duration = Duration::from_millis(150);
 const POLL_STEPS: u32 = 10;
@@ -147,6 +149,31 @@ pub fn run(be: BackendSide) {
             b.handle(cmd, &send);
         }
     }
+}
+
+/// Liked songs, newest first, page by page up to [`FAVORITES_MAX`]. Only a failing first page is an
+/// error; a later one keeps what arrived (and is logged).
+async fn favorites(client: &TidalClient) -> Result<Vec<Track>, TidalError> {
+    let mut tracks = Vec::new();
+    let mut offset = 0u32;
+    while tracks.len() < FAVORITES_MAX {
+        let page = match client.get_collection_track_favorites(Some(FAVORITES_PAGE), Some(offset)).await {
+            Ok(p) => p,
+            Err(e) if tracks.is_empty() => return Err(e),
+            Err(e) => {
+                diag::log(&format!("liked: stopped after {} tracks: {}", tracks.len(), describe(&e)));
+                break;
+            }
+        };
+        let got = page.items.len();
+        tracks.extend(page.items.iter().map(|e| map::map_track(&e.item)));
+        if got < FAVORITES_PAGE as usize || tracks.len() >= page.total_number_of_items.max(0) as usize {
+            break;
+        }
+        offset += FAVORITES_PAGE;
+    }
+    tracks.truncate(FAVORITES_MAX);
+    Ok(tracks)
 }
 
 /// Only a definitive "your credentials/refresh token are bad" answer counts.
@@ -939,8 +966,8 @@ impl Backend {
             return;
         }
         let Some(client) = self.client.as_ref() else { return };
-        match self.rt.block_on(client.get_collection_track_favorites(Some(FAVORITES_PAGE), Some(0))) {
-            Ok(r) => send(Evt::Liked(r.items.iter().map(|e| map::map_track(&e.item)).collect())),
+        match self.rt.block_on(favorites(client)) {
+            Ok(tracks) => send(Evt::Liked(tracks)),
             Err(e) => send(Evt::Error(format!("Could not load liked songs: {e}"))),
         }
     }
