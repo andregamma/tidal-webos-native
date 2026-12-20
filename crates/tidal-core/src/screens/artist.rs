@@ -5,6 +5,12 @@
 //! content. Up/Down move between them; Left/Right move inside one. A tab shows as soon as it has the
 //! focus (no OK needed, the usual TV pattern). Left on the first item of a band opens the sidebar,
 //! Back returns to the page below (the artist page is stacked like a collection).
+//!
+//! The header collapses once the focus moves past the first row of the content (or the biography
+//! scrolls): the portrait shrinks beside the name, the roles and buttons fade out and the tabs and
+//! content move up into the room. Going back to the first row, the tabs or the buttons expands it.
+//! Text keeps its size while it moves: the glyph atlas is keyed by size, so animating it would
+//! rasterise every glyph again on each frame.
 
 use super::Action;
 use crate::anim::Smooth;
@@ -27,6 +33,13 @@ const BUTTONS_Y: f32 = 214.0;
 const BUTTON_H: f32 = 60.0;
 const TABS_Y: f32 = 318.0;
 const CONTENT_TOP: f32 = 400.0;
+// The collapsed header: a small portrait beside the name, the tabs right under it.
+const COMPACT_TOP: f32 = 36.0;
+const COMPACT_PORTRAIT: f32 = 88.0;
+const COMPACT_TABS_Y: f32 = 150.0;
+const COMPACT_CONTENT_TOP: f32 = 232.0;
+/// The grids start a little below the content top (room for the focus ring).
+const GRID_PAD: f32 = 8.0;
 const ROW_H: f32 = 96.0;
 const GRID_COLS: usize = 6;
 const GRID_CARD: f32 = 232.0;
@@ -60,14 +73,15 @@ impl Tab {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Button {
     Play,
-    Mix,
+    Radio,
 }
 
 impl Button {
     fn label(self) -> &'static str {
         match self {
             Button::Play => "Play",
-            Button::Mix => "Artist mix",
+            // The service's name for the artist mix ("Artist Radio" in its own apps).
+            Button::Radio => "Artist radio",
         }
     }
 }
@@ -104,6 +118,8 @@ pub struct ArtistScreen {
     /// Underline under the focused tab: x and width.
     tab_x: Smooth,
     tab_w: Smooth,
+    /// 0 = full header, 1 = collapsed.
+    collapse: Smooth,
 }
 
 impl Default for ArtistScreen {
@@ -114,7 +130,7 @@ impl Default for ArtistScreen {
 
 impl ArtistScreen {
     pub fn new() -> Self {
-        let grid = || CardGrid::new(LEFT, CONTENT_TOP + 8.0, GRID_COLS, GRID_CARD, GRID_GAP);
+        let grid = || CardGrid::new(LEFT, CONTENT_TOP + GRID_PAD, GRID_COLS, GRID_CARD, GRID_GAP);
         Self {
             preview: None,
             artist: None,
@@ -134,6 +150,7 @@ impl ArtistScreen {
             bio_max: Cell::new(0),
             tab_x: Smooth::new(LEFT),
             tab_w: Smooth::new(0.0),
+            collapse: Smooth::new(0.0),
         }
     }
 
@@ -168,7 +185,7 @@ impl ArtistScreen {
         .into_iter()
         .filter_map(|(t, has)| has.then_some(t))
         .collect();
-        self.buttons = [(Button::Play, !a.top.is_empty()), (Button::Mix, a.mix.is_some())]
+        self.buttons = [(Button::Play, !a.top.is_empty()), (Button::Radio, a.mix.is_some())]
             .into_iter()
             .filter_map(|(b, has)| has.then_some(b))
             .collect();
@@ -206,6 +223,38 @@ impl ArtistScreen {
         self.appears_on.update(dt);
         self.tab_x.update(dt);
         self.tab_w.update(dt);
+        self.collapse.set(if self.wants_collapse() { 1.0 } else { 0.0 });
+        self.collapse.update(dt);
+        let top = self.content_top();
+        self.top.set_top(top);
+        for g in [&mut self.albums, &mut self.singles, &mut self.appears_on] {
+            g.set_top(top + GRID_PAD);
+        }
+    }
+
+    /// The header collapses while the focus is past the first row of the content.
+    fn wants_collapse(&self) -> bool {
+        if self.band != Band::Content {
+            return false;
+        }
+        match self.current() {
+            Some(Tab::Popular) => self.top.selected() > 0,
+            Some(Tab::About) => self.bio_line > 0,
+            Some(tab) => self.grid(tab).is_some_and(|(g, _)| g.selected() >= GRID_COLS),
+            None => false,
+        }
+    }
+
+    fn lerp(&self, full: f32, compact: f32) -> f32 {
+        full + (compact - full) * self.collapse.value
+    }
+
+    fn content_top(&self) -> f32 {
+        self.lerp(CONTENT_TOP, COMPACT_CONTENT_TOP)
+    }
+
+    fn tabs_y(&self) -> f32 {
+        self.lerp(TABS_Y, COMPACT_TABS_Y)
     }
 
     fn current(&self) -> Option<Tab> {
@@ -268,11 +317,11 @@ impl ArtistScreen {
         let (Some(a), Some(p)) = (&self.artist, &self.preview) else { return Action::None };
         match self.buttons.get(self.button) {
             Some(Button::Play) if !a.top.is_empty() => Action::PlayFrom { tracks: a.top.clone(), index: 0 },
-            Some(Button::Mix) => match &a.mix {
+            Some(Button::Radio) => match &a.mix {
                 Some(id) => Action::OpenCollection(CollectionPreview {
                     r: CollectionRef::Mix(id.clone()),
-                    title: format!("{} Mix", p.name),
-                    subtitle: String::new(),
+                    title: p.name.clone(),
+                    subtitle: "Artist radio".into(),
                     art: p.art.clone(),
                     art_seed: p.art_seed,
                 }),
@@ -374,7 +423,8 @@ impl ArtistScreen {
         }
 
         self.tab_row(out, cx, content_focused);
-        out.clip(Some(Rect::new(COLLAPSED_W, CONTENT_TOP - 16.0, W - COLLAPSED_W, H - CONTENT_TOP + 16.0 - inset)));
+        let top = self.content_top();
+        out.clip(Some(Rect::new(COLLAPSED_W, top - 16.0, W - COLLAPSED_W, H - top + 16.0 - inset)));
         let focused = content_focused && self.band == Band::Content;
         match self.current() {
             Some(Tab::Popular) => self.popular(out, cx, focused),
@@ -395,11 +445,24 @@ impl ArtistScreen {
 
     fn header(&self, out: &mut DrawList, cx: &Cx, p: &ArtistPreview, content_focused: bool) {
         let t = &cx.theme;
-        let photo = Rect::new(LEFT, HEADER_TOP, PORTRAIT, PORTRAIT);
+        // Nothing of the header may spill over the tabs while it collapses.
+        let page_clip = Rect::new(COLLAPSED_W, 0.0, W - COLLAPSED_W, H - self.top.inset());
+        out.clip(Some(Rect::new(COLLAPSED_W, 0.0, W - COLLAPSED_W, self.tabs_y() - 14.0)));
+        let size = self.lerp(PORTRAIT, COMPACT_PORTRAIT);
+        let y0 = self.lerp(HEADER_TOP, COMPACT_TOP);
+        let photo = Rect::new(LEFT, y0, size, size);
         ui::portrait(out, cx, photo, p.art_seed, p.art.as_deref(), PORTRAIT as u32);
-        let x = LEFT + PORTRAIT + 44.0;
+        let x = LEFT + size + self.lerp(44.0, 32.0);
         let w = W - x - 96.0;
-        out.text(x, HEADER_TOP + 4.0, 56.0, t.text, &fit_text(cx.m, &p.name, 56.0, w));
+        // Beside the portrait: at its top when full, centred on it when collapsed.
+        let name_y = self.lerp(HEADER_TOP + 4.0, COMPACT_TOP + (COMPACT_PORTRAIT - 56.0) / 2.0 - 6.0);
+        out.text(x, name_y, 56.0, t.text, &fit_text(cx.m, &p.name, 56.0, w));
+        let fade = 1.0 - self.collapse.value;
+        if fade < 0.02 {
+            out.clip(Some(page_clip));
+            return;
+        }
+        let dy = name_y - (HEADER_TOP + 4.0);
         if let Some(a) = &self.artist {
             let line = [Some(a.roles.clone()), a.followers.map(|n| format!("{} followers", fmt_count(n)))]
                 .into_iter()
@@ -407,38 +470,40 @@ impl ArtistScreen {
                 .filter(|s| !s.is_empty())
                 .collect::<Vec<_>>()
                 .join(" · ");
-            out.text(x, HEADER_TOP + 82.0, 26.0, t.text_dim, &fit_text(cx.m, &line, 26.0, w));
+            out.text(x, HEADER_TOP + 82.0 + dy, 26.0, t.text_dim.mul_alpha(fade), &fit_text(cx.m, &line, 26.0, w));
         }
         let mut bx = x;
         for (i, b) in self.buttons.iter().enumerate() {
             let label = b.label();
             let bw = cx.m.text_width(label, 28.0) + 72.0;
-            let r = Rect::new(bx, BUTTONS_Y, bw, BUTTON_H);
+            let r = Rect::new(bx, BUTTONS_Y + dy, bw, BUTTON_H);
             let focused = content_focused && self.band == Band::Buttons && i == self.button;
             // The focused button is the inverted one: with a white Play always on, a focused "Artist
             // mix" would look exactly like Play.
             let (bg, fg) = if focused { (t.text, t.bg) } else { (t.surface_focus, t.text) };
-            out.rect(r, bg, BUTTON_H / 2.0);
-            ui::text_centered(out, cx.m, r, 28.0, fg, label);
+            out.rect(r, bg.mul_alpha(fade), BUTTON_H / 2.0);
+            ui::text_centered(out, cx.m, r, 28.0, fg.mul_alpha(fade), label);
             bx += bw + 24.0;
         }
+        out.clip(Some(page_clip));
     }
 
     fn tab_row(&self, out: &mut DrawList, cx: &Cx, content_focused: bool) {
         let t = &cx.theme;
         let mut x = LEFT;
         let tabs_focused = content_focused && self.band == Band::Tabs;
+        let tabs_y = self.tabs_y();
         for (i, tab) in self.tabs.iter().enumerate() {
             let label = tab.label();
             let w = cx.m.text_width(label, 30.0);
-            let r = Rect::new(x - 20.0, TABS_Y - 10.0, w + 40.0, 56.0);
+            let r = Rect::new(x - 20.0, tabs_y - 10.0, w + 40.0, 56.0);
             if tabs_focused && i == self.tab {
                 out.rect(r, t.surface_focus, 28.0);
             }
             let color = if i == self.tab { t.text } else { t.text_dim };
-            out.text(x, TABS_Y, 30.0, color, label);
+            out.text(x, tabs_y, 30.0, color, label);
             if i == self.tab {
-                out.rect(Rect::new(x, TABS_Y + 52.0, w, 4.0), t.accent, 2.0);
+                out.rect(Rect::new(x, tabs_y + 52.0, w, 4.0), t.accent, 2.0);
             }
             x += w + 64.0;
         }
@@ -478,11 +543,12 @@ impl ArtistScreen {
             }
             lines
         });
-        let visible = ((H - CONTENT_TOP - self.top.inset()) / BIO_LINE).floor().max(1.0) as usize;
+        let top = self.content_top();
+        let visible = ((H - top - self.top.inset()) / BIO_LINE).floor().max(1.0) as usize;
         self.bio_max.set(lines.len().saturating_sub(visible));
         let first = self.bio_line.min(self.bio_max.get());
         for (i, line) in lines.iter().skip(first).take(visible + 1).enumerate() {
-            let y = CONTENT_TOP + i as f32 * BIO_LINE;
+            let y = top + i as f32 * BIO_LINE;
             let dim = line.starts_with("Source: ") || about.links.iter().any(|(n, _)| line.starts_with(n.as_str()));
             out.text(LEFT, y, BIO_SIZE, if dim { t.text_dim } else { t.text }, line);
         }
@@ -517,7 +583,7 @@ mod tests {
     use crate::theme::Theme;
 
     fn track(id: u64) -> Track {
-        Track { id, title: format!("Song{id}"), artist: "A".into(), album: "B".into(), duration: 60.0, art: None }
+        Track { id, title: format!("Song{id}"), artist: "A".into(), album: "B".into(), duration: 60.0, art: None, main_artist: None }
     }
 
     fn album(id: u64) -> Card {
@@ -582,16 +648,51 @@ mod tests {
     }
 
     #[test]
-    fn the_mix_button_opens_the_artist_mix() {
+    fn the_radio_button_opens_the_artist_radio() {
         let mut s = page(artist(3, 1, 0, ""));
         s.on_key(Key::Right);
         match s.on_key(Key::Ok) {
             Action::OpenCollection(p) => {
                 assert_eq!(p.r, CollectionRef::Mix("mix1".into()));
-                assert_eq!(p.title, "Band Mix");
+                assert_eq!((p.title.as_str(), p.subtitle.as_str()), ("Band", "Artist radio"));
             }
             other => panic!("expected OpenCollection, got {other:?}"),
         }
+    }
+
+    fn settle(s: &mut ArtistScreen) {
+        for _ in 0..120 {
+            s.update(1.0 / 60.0);
+        }
+    }
+
+    #[test]
+    fn the_header_collapses_past_the_first_row_and_expands_back() {
+        let mut s = page(artist(10, 0, 0, ""));
+        s.on_key(Key::Down); // Play -> tabs
+        s.on_key(Key::Down); // tabs -> first track
+        settle(&mut s);
+        assert_eq!(s.content_top(), CONTENT_TOP, "the first row keeps the full header");
+        s.on_key(Key::Down);
+        settle(&mut s);
+        assert!((s.content_top() - COMPACT_CONTENT_TOP).abs() < 1.0);
+        assert!((s.top.row_y(0) - COMPACT_CONTENT_TOP).abs() < 1.0, "the list moved up with it");
+        s.on_key(Key::Up);
+        settle(&mut s);
+        assert!((s.content_top() - CONTENT_TOP).abs() < 1.0, "back on the first row it expands");
+    }
+
+    #[test]
+    fn the_buttons_band_always_shows_the_full_header() {
+        let mut s = page(artist(10, 0, 0, ""));
+        s.on_key(Key::Down);
+        s.on_key(Key::Down);
+        s.on_key(Key::Down);
+        settle(&mut s);
+        s.on_key(Key::Up);
+        s.on_key(Key::Up); // tabs
+        settle(&mut s);
+        assert!((s.content_top() - CONTENT_TOP).abs() < 1.0);
     }
 
     #[test]

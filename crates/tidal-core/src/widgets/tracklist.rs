@@ -81,6 +81,14 @@ impl TrackList {
         self.inset
     }
 
+    /// Move the first row (a header above it that grows or shrinks). Keeps the selection in view.
+    pub fn set_top(&mut self, y: f32) {
+        if (y - self.top).abs() > 0.01 {
+            self.top = y;
+            self.retarget();
+        }
+    }
+
     pub fn update(&mut self, dt: f32) {
         self.scroll.update(dt);
         self.hl_y.update(dt);
