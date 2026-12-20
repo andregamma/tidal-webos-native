@@ -2,7 +2,7 @@ use super::Action;
 use crate::draw::DrawList;
 use crate::geom::Rect;
 use crate::input::Key;
-use crate::model::{Collection, CollectionKind, CollectionPreview, CollectionRef, Track};
+use crate::model::{ArtistPreview, ArtistRef, Collection, CollectionKind, CollectionPreview, CollectionRef, Track};
 use crate::screens::sidebar::COLLAPSED_W;
 use crate::text::fit_text;
 use crate::widgets::tracklist::{self, TrackList};
@@ -13,6 +13,10 @@ const HEADER_TOP: f32 = 78.0;
 const COVER: f32 = 200.0;
 const LIST_TOP: f32 = 340.0;
 const ROW_H: f32 = 96.0;
+/// The "Go to artist" button under an album's meta line, above the list.
+const ARTIST_BTN_Y: f32 = HEADER_TOP + 158.0;
+const ARTIST_BTN_H: f32 = 48.0;
+const ARTIST_LABEL: &str = "Go to artist";
 
 /// One page for the three kinds of collection. They look the same and behave the same; only the
 /// backend that fills them differs (album, playlist, recommended mix).
@@ -24,6 +28,10 @@ pub struct CollectionScreen {
     loading: bool,
     failed: Option<String>,
     list: TrackList,
+    /// An album's artist, once loaded: the header gets a "Go to artist" button.
+    artist: Option<ArtistRef>,
+    /// That button has the focus (Up from the first track).
+    on_artist: bool,
 }
 
 impl Default for CollectionScreen {
@@ -41,6 +49,8 @@ impl CollectionScreen {
             loading: false,
             failed: None,
             list: TrackList::new(LIST_TOP, ROW_H),
+            artist: None,
+            on_artist: false,
         }
     }
 
@@ -52,6 +62,8 @@ impl CollectionScreen {
         self.loading = true;
         self.failed = None;
         self.list.set_len(0);
+        self.artist = None;
+        self.on_artist = false;
     }
 
     /// Merge what the backend loaded. A field the service did not send (a header call that failed)
@@ -70,6 +82,7 @@ impl CollectionScreen {
         }
         self.meta = c.meta;
         self.tracks = c.tracks;
+        self.artist = c.artist;
         self.loading = false;
         self.failed = None;
         self.list.set_len(self.tracks.len());
@@ -97,6 +110,18 @@ impl CollectionScreen {
         if self.preview.is_none() {
             return Action::None;
         }
+        if self.on_artist {
+            return match k {
+                Key::Ok => self.artist.as_ref().map_or(Action::None, |a| Action::OpenArtist(ArtistPreview::from_ref(a))),
+                Key::Down => {
+                    self.on_artist = false;
+                    Action::None
+                }
+                Key::Left => Action::FocusSidebar,
+                Key::Back => Action::Back,
+                _ => Action::None,
+            };
+        }
         if self.list.is_empty() {
             return match k {
                 Key::Left => Action::FocusSidebar,
@@ -106,6 +131,7 @@ impl CollectionScreen {
             };
         }
         match k {
+            Key::Up if self.list.selected() == 0 && self.artist.is_some() => self.on_artist = true,
             Key::Up => self.list.up(),
             Key::Down => {
                 if !self.list.down() {
@@ -128,7 +154,7 @@ impl CollectionScreen {
         let t = &cx.theme;
 
         out.clip(Some(Rect::new(COLLAPSED_W, 0.0, W - COLLAPSED_W, H - self.list.inset())));
-        self.header(out, cx, p);
+        self.header(out, cx, p, content_focused);
 
         let list_w = W - LEFT - 96.0;
         out.clip(Some(Rect::new(
@@ -158,7 +184,7 @@ impl CollectionScreen {
             return;
         }
 
-        if content_focused {
+        if content_focused && !self.on_artist {
             out.rect(self.list.highlight(LEFT, list_w), t.surface_focus, 22.0);
         }
         // An album page does not repeat the album name on every row.
@@ -172,7 +198,7 @@ impl CollectionScreen {
         out.clip(None);
     }
 
-    fn header(&self, out: &mut DrawList, cx: &Cx, p: &CollectionPreview) {
+    fn header(&self, out: &mut DrawList, cx: &Cx, p: &CollectionPreview, content_focused: bool) {
         let t = &cx.theme;
         ui::cover(
             out,
@@ -193,6 +219,14 @@ impl CollectionScreen {
             let meta = fit_text(cx.m, &self.meta, 22.0, w);
             out.text(x, HEADER_TOP + 116.0, 22.0, t.text_dim, &meta);
         }
+        if self.artist.is_some() {
+            // Inverted when focused, like the artist page's buttons.
+            let focused = content_focused && self.on_artist;
+            let (bg, fg) = if focused { (t.text, t.bg) } else { (t.surface_focus, t.text) };
+            let r = Rect::new(x, ARTIST_BTN_Y, cx.m.text_width(ARTIST_LABEL, 24.0) + 56.0, ARTIST_BTN_H);
+            out.rect(r, bg, ARTIST_BTN_H / 2.0);
+            ui::text_centered(out, cx.m, r, 24.0, fg, ARTIST_LABEL);
+        }
     }
 }
 
@@ -202,11 +236,37 @@ mod tests {
     use crate::model::CollectionRef;
 
     fn track(id: u64) -> Track {
-        Track { id, title: format!("T{id}"), artist: "A".into(), album: "The album".into(), duration: 60.0, art: None }
+        Track { id, title: format!("T{id}"), artist: "A".into(), album: "The album".into(), duration: 60.0, art: None, main_artist: None }
     }
 
     fn preview(r: CollectionRef) -> CollectionPreview {
         CollectionPreview { r, title: "From the card".into(), subtitle: "Artist".into(), art: None, art_seed: 1 }
+    }
+
+    #[test]
+    fn up_from_the_first_track_reaches_the_album_artist() {
+        let mut s = CollectionScreen::new();
+        s.open(preview(CollectionRef::Album(9)));
+        s.set_collection(Collection { artist: Some(ArtistRef { id: 5, name: "Ar".into() }), ..loaded(3) });
+        s.on_key(Key::Down);
+        s.on_key(Key::Up);
+        assert!(matches!(s.on_key(Key::Ok), Action::PlayFrom { index: 0, .. }), "first Up only moved up the list");
+        s.on_key(Key::Up);
+        match s.on_key(Key::Ok) {
+            Action::OpenArtist(a) => assert_eq!(a.id, 5),
+            other => panic!("expected the artist page, got {other:?}"),
+        }
+        s.on_key(Key::Down);
+        assert!(matches!(s.on_key(Key::Ok), Action::PlayFrom { index: 0, .. }));
+    }
+
+    #[test]
+    fn a_playlist_has_no_artist_button() {
+        let mut s = CollectionScreen::new();
+        s.open(preview(CollectionRef::Album(9)));
+        s.set_collection(loaded(3));
+        s.on_key(Key::Up);
+        assert!(matches!(s.on_key(Key::Ok), Action::PlayFrom { index: 0, .. }));
     }
 
     fn loaded(n: u64) -> Collection {
@@ -216,6 +276,7 @@ mod tests {
             art: None,
             meta: format!("{n} tracks"),
             tracks: (0..n).map(track).collect(),
+            artist: None,
         }
     }
 

@@ -75,8 +75,11 @@ the card (a `CollectionPreview`) and a skeleton list; `Evt::Collection` fills th
 overwrites a header field the service actually sent (`set_collection`). A mix's header comes from
 `get_mix_info` (tidlers 0.7.0); when that call fails, the card's title, subtitle and image stay. Pages opened from content (collections, and the artist page) are
 **stacked** on the sidebar page they started from (`App::pages` over `App::base`): each keeps its own
-screen, so Back pops to the page below exactly as it was left, without reloading it. Choosing a
-sidebar entry drops the stack, and it is capped at 8 pages (the oldest is forgotten). Backend answers
+screen, so Back pops to the page below exactly as it was left, without reloading it. Choosing
+another sidebar entry (or OK on the one under the stack) drops the stack; Right or Back from the
+sidebar only returns to the page. It is capped at 8 pages (the oldest is forgotten). "Go to artist"
+(the player's artist line, an album's header) goes back to that artist's page when it is already in
+the stack instead of opening a copy; from the player a new page goes on top of the pages it covered. Backend answers
 carry the ref they were asked for (`Evt::Collection(ref, ..)`) and land on the page showing it, even
 when it is no longer on top. Left still goes to the sidebar; playing a row sends `Cmd::Play` and sets
 `return_to = Collection`, so Back from the player comes back here. The backend pages at 100 tracks

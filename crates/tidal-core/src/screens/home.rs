@@ -186,7 +186,7 @@ mod tests {
     use crate::model::Track;
 
     fn shelf(n: usize) -> Shelf {
-        let track = Track { id: 1, title: "t".into(), artist: "a".into(), album: "b".into(), duration: 100.0, art: None };
+        let track = Track { id: 1, title: "t".into(), artist: "a".into(), album: "b".into(), duration: 100.0, art: None, main_artist: None };
         Shelf {
             title: "s".into(),
             cards: (0..n)

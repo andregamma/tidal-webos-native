@@ -1,7 +1,7 @@
 //! Pure mappings from `tidlers` models to `tidal-core` models (no I/O).
 
 use tidal_core::i18n;
-use tidal_core::model::{LyricLine, Plan, Track};
+use tidal_core::model::{ArtistRef, LyricLine, Plan, Track};
 use tidlers::client::models::subscription::UserSubscriptionResponse;
 use tidlers::client::models::track::Track as TTrack;
 use tidlers::client::models::user::User;
@@ -78,6 +78,11 @@ pub(super) fn join_names<'a>(names: impl Iterator<Item = &'a str>) -> String {
     names.collect::<Vec<_>>().join(", ")
 }
 
+/// An artist the app can open: the service uses id 0 / an empty name for "unknown".
+pub(super) fn artist_ref(id: u64, name: &str) -> Option<ArtistRef> {
+    (id != 0 && !name.trim().is_empty()).then(|| ArtistRef { id, name: name.to_string() })
+}
+
 pub fn map_track(t: &TTrack) -> Track {
     let mut artist = join_names(t.artists.iter().map(|a| a.name.as_str()));
     if artist.is_empty() {
@@ -94,6 +99,8 @@ pub fn map_track(t: &TTrack) -> Track {
         album: t.album.as_ref().map(|a| a.title.clone()).unwrap_or_default(),
         duration: t.duration as f32,
         art: t.album.as_ref().and_then(|a| a.cover.as_deref()).map(art_template),
+        main_artist: artist_ref(t.artist.id, &t.artist.name)
+            .or_else(|| t.artists.first().and_then(|a| artist_ref(a.id, &a.name))),
     }
 }
 

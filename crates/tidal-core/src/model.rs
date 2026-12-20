@@ -9,6 +9,15 @@ pub struct Track {
     pub duration: f32,
     /// Cover image URL template; `{px}` is replaced by the wanted size (e.g. `.../{px}x{px}.jpg`).
     pub art: Option<String>,
+    /// The track's main artist ("Go to artist" from the player); `artist` above joins them all.
+    pub main_artist: Option<ArtistRef>,
+}
+
+/// An artist that can be opened: enough to start its page.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ArtistRef {
+    pub id: u64,
+    pub name: String,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -97,6 +106,8 @@ pub struct Collection {
     /// Short line under the title: `2024 · 12 tracks · 48 min`.
     pub meta: String,
     pub tracks: Vec<Track>,
+    /// An album's main artist (its header links to the artist page); `None` for playlists and mixes.
+    pub artist: Option<ArtistRef>,
 }
 
 #[derive(Clone, Debug)]
@@ -151,6 +162,11 @@ pub struct ArtistPreview {
 }
 
 impl ArtistPreview {
+    /// A page for `r`, with no portrait until it loads.
+    pub fn from_ref(r: &ArtistRef) -> Self {
+        ArtistPreview { id: r.id, name: r.name.clone(), art: None, art_seed: r.id }
+    }
+
     /// `None` for cards that are not artists.
     pub fn from_card(card: &Card) -> Option<Self> {
         Some(ArtistPreview {

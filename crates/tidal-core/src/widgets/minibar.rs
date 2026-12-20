@@ -199,7 +199,7 @@ mod tests {
     use crate::theme::Theme;
 
     fn track() -> Track {
-        Track { id: 1, title: "Birds of a Feather".into(), artist: "Billie Eilish".into(), album: "HMHAS".into(), duration: 210.0, art: None }
+        Track { id: 1, title: "Birds of a Feather".into(), artist: "Billie Eilish".into(), album: "HMHAS".into(), duration: 210.0, art: None, main_artist: None }
     }
 
     fn shown_bar() -> MiniBar {

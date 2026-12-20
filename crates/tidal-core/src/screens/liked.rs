@@ -95,7 +95,7 @@ mod tests {
     use super::*;
 
     fn tracks(n: u64) -> Vec<Track> {
-        (0..n).map(|i| Track { id: i, title: "t".into(), artist: "a".into(), album: "b".into(), duration: 60.0, art: None }).collect()
+        (0..n).map(|i| Track { id: i, title: "t".into(), artist: "a".into(), album: "b".into(), duration: 60.0, art: None, main_artist: None }).collect()
     }
 
     #[test]

@@ -10,7 +10,7 @@ use crate::diag;
 use http::{HeaderMap, HeaderValue, Method};
 use serde_json::Value;
 use std::collections::HashMap;
-use tidal_core::model::{Card, CollectionRef, Shelf, Track};
+use tidal_core::model::{ArtistRef, Card, CollectionRef, Shelf, Track};
 use tidlers::{
     requests::{RequestClient, TidalRequest},
     urls::WEB_API_V2_LOCATION,
@@ -101,6 +101,12 @@ fn names(v: Option<&Value>) -> String {
         .unwrap_or_default()
 }
 
+/// The first artist of an `artists` array (the service lists the main one first).
+fn main_artist(v: Option<&Value>) -> Option<ArtistRef> {
+    let a = v?.as_array()?.first()?;
+    map::artist_ref(a.get("id")?.as_u64()?, a.get("name")?.as_str()?)
+}
+
 /// `{ "text": "..." }` blocks used by mixes.
 fn info_text(data: &Value, key: &str) -> Option<String> {
     data.get(key).and_then(|i| i.get("text")).and_then(Value::as_str).map(str::to_string)
@@ -128,6 +134,7 @@ fn card(item: &Value) -> Option<Card> {
                     album: album.and_then(|a| text(a, "title")).unwrap_or_default(),
                     duration: data.get("duration").and_then(Value::as_f64).unwrap_or(0.0) as f32,
                     art,
+                    main_artist: main_artist(data.get("artists")),
                 }),
                 open: None,
                 artist: None,
@@ -257,6 +264,7 @@ mod tests {
         let t = c.play.as_ref().expect("tracks are playable");
         assert_eq!((t.id, t.duration, t.album.as_str()), (123, 215.0, "The Album"));
         assert_eq!(t.art.as_deref(), Some("https://resources.tidal.com/images/aaaa/bbbb/cccc/{px}x{px}.jpg"));
+        assert_eq!(t.main_artist, Some(ArtistRef { id: 1, name: "Main".into() }), "the first artist is the main one");
         assert!(p.shelves[0].cards[1].play.is_none(), "albums are not playable yet");
     }
 
