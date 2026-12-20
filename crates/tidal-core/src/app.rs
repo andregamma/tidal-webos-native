@@ -288,13 +288,12 @@ impl App {
         self.pages.last().map_or(self.base, Page::route)
     }
 
-    /// Open a page on top of the current one. From a sidebar page the stack starts afresh.
+    /// Open a page on top of the current one. From a sidebar page the stack starts afresh; from the
+    /// player it goes on top of the pages the player was covering.
     fn push_page(&mut self, page: Page) {
-        if !is_stacked(self.route) {
+        if !is_stacked(self.route) && !matches!(self.route, Route::Player | Route::Login) {
             self.pages.clear();
-            if !matches!(self.route, Route::Player | Route::Login) {
-                self.base = self.route;
-            }
+            self.base = self.route;
         }
         if self.pages.len() >= MAX_PAGES {
             self.pages.remove(0);
@@ -303,6 +302,23 @@ impl App {
         self.pages.push(page);
         self.goto(route);
         self.focus = Focus::Content;
+    }
+
+    /// Open an artist's page. One already in the stack is gone back to instead (with its tab and
+    /// scroll), so artist → album → "Go to artist" does not pile up copies of the same page.
+    fn open_artist_page(&mut self, p: ArtistPreview) {
+        let open = self.pages.iter().rposition(|pg| matches!(pg, Page::Artist(a) if a.showing() == Some(p.id)));
+        if let Some(i) = open {
+            self.pages.truncate(i + 1);
+            self.goto(Route::Artist);
+            self.focus = Focus::Content;
+            return;
+        }
+        let id = p.id;
+        let mut page = ArtistScreen::default();
+        page.open(p);
+        self.send(Cmd::LoadArtist(id));
+        self.push_page(Page::Artist(Box::new(page)));
     }
 
     /// The sidebar entry a page belongs to: a stacked page belongs to the one under the stack.
@@ -572,6 +588,8 @@ impl App {
                     Action::Transport(c) => {
                         let _ = self.svc.player.send(c);
                     }
+                    // "Go to artist": the page opens over the ones the player was covering.
+                    Action::OpenArtist(p) => self.open_artist_page(p),
                     // Shortcut from the player: Settings, on the quality field.
                     Action::OpenQuality => {
                         self.goto(Route::Settings);
@@ -640,13 +658,7 @@ impl App {
                             self.send(Cmd::LoadCollection(r));
                             self.push_page(Page::Collection(Box::new(page)));
                         }
-                        Action::OpenArtist(p) => {
-                            let id = p.id;
-                            let mut page = ArtistScreen::default();
-                            page.open(p);
-                            self.send(Cmd::LoadArtist(id));
-                            self.push_page(Page::Artist(Box::new(page)));
-                        }
+                        Action::OpenArtist(p) => self.open_artist_page(p),
                         Action::Toast(m) => self.toast = Some((m, 3.0)),
                         Action::SetLocale(code) => self.change_locale(code),
                         Action::SetQuality(q) => self.change_quality(q),
@@ -843,7 +855,7 @@ mod tests {
     fn headless_frame_and_flow() {
         let (app_side, backend) = channel_pair();
         let mut app = App::new(app_side, Theme::default(), Start::Home);
-        let track = Track { id: 7, title: "T".into(), artist: "A".into(), album: "B".into(), duration: 60.0, art: None };
+        let track = Track { id: 7, title: "T".into(), artist: "A".into(), album: "B".into(), duration: 60.0, art: None, main_artist: None };
         let shelf = Shelf {
             title: "S".into(),
             cards: vec![Card { title: "c".into(), subtitle: "s".into(), art_seed: 1, art: None, play: Some(track), open: None, artist: None }],
@@ -871,7 +883,7 @@ mod tests {
     // ---- mini bar / persistent playback ------------------------------------------------
 
     fn track(id: u64) -> Track {
-        Track { id, title: format!("Title{id}"), artist: "A".into(), album: "B".into(), duration: 60.0, art: None }
+        Track { id, title: format!("Title{id}"), artist: "A".into(), album: "B".into(), duration: 60.0, art: None, main_artist: None }
     }
 
     fn shelf_of(ids: &[u64]) -> Shelf {
@@ -1189,6 +1201,7 @@ mod tests {
             art: None,
             meta: format!("{n} tracks"),
             tracks: (0..n).map(|i| track(i + 1)).collect(),
+            artist: None,
         }
     }
 
@@ -1370,6 +1383,43 @@ mod tests {
         press(&mut app, Key::Ok);
         assert_eq!(app.route(), Route::Home);
         assert!(app.pages.is_empty());
+    }
+
+    #[test]
+    fn go_to_artist_from_its_album_returns_to_the_open_page() {
+        let (mut app, be) = artist_page_app();
+        press(&mut app, Key::Down);
+        press(&mut app, Key::Ok); // the album
+        let mut page = album_page(2);
+        page.artist = Some(crate::model::ArtistRef { id: 5, name: "Band".into() });
+        be.tx.send(Evt::Collection(CollectionRef::Album(9), page)).unwrap();
+        settle(&mut app);
+        let _ = be.rx.try_iter().count();
+        press(&mut app, Key::Up); // "Go to artist"
+        press(&mut app, Key::Ok);
+        assert_eq!(app.route(), Route::Artist);
+        assert_eq!(app.pages.len(), 1, "the album was closed, no second artist page");
+        assert!(!be.rx.try_iter().any(|c| matches!(c, Cmd::LoadArtist(_))), "the page was not loaded again");
+    }
+
+    #[test]
+    fn go_to_artist_from_the_player_stacks_over_the_covered_page() {
+        let (mut app, be) = collection_app();
+        press(&mut app, Key::Ok);
+        let mut page = album_page(2);
+        page.tracks[0].main_artist = Some(crate::model::ArtistRef { id: 7, name: "Solo".into() });
+        be.tx.send(Evt::Collection(CollectionRef::Album(9), page)).unwrap();
+        settle(&mut app);
+        press(&mut app, Key::Ok); // play: the player covers the album
+        assert_eq!(app.route(), Route::Player);
+        press(&mut app, Key::Up);
+        press(&mut app, Key::Ok);
+        assert_eq!(app.route(), Route::Artist);
+        assert!(be.rx.try_iter().any(|c| matches!(c, Cmd::LoadArtist(7))));
+        assert_eq!(app.pages.len(), 2, "the album is still under the artist");
+        app.back_guard = 0.0;
+        press(&mut app, Key::Back);
+        assert_eq!(app.route(), Route::Collection);
     }
 
     #[test]

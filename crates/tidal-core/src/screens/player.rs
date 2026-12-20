@@ -3,7 +3,7 @@ use crate::anim::Smooth;
 use crate::draw::DrawList;
 use crate::geom::{Color, Rect};
 use crate::input::Key;
-use crate::model::{LyricLine, NowPlaying, Track};
+use crate::model::{ArtistPreview, LyricLine, NowPlaying, Track};
 use crate::quality::Quality;
 use crate::services::{PlayerCmd, StreamInfo};
 use crate::text::fit_text;
@@ -36,6 +36,8 @@ pub struct PlayerScreen {
     /// until the player confirms where playback resumed (`on_seeked`); otherwise the bar jumps
     /// back to the old spot while the new segment is being fetched, fighting the key presses.
     seek_to: Option<f32>,
+    /// The artist line has the focus (Up from the transport): OK opens the track's artist.
+    on_artist: bool,
 }
 
 impl PlayerScreen {
@@ -49,6 +51,7 @@ impl PlayerScreen {
             lyric_scroll: Smooth::new(0.0).with_rate(9.0),
             info: None,
             dead: false,
+            on_artist: false,
             seek_to: None,
         }
     }
@@ -61,6 +64,7 @@ impl PlayerScreen {
         self.info = None;
         self.dead = false;
         self.seek_to = None;
+        self.on_artist = false;
         self.lyric_scroll.snap(0.0);
     }
 
@@ -154,6 +158,23 @@ impl PlayerScreen {
 
     pub fn on_key(&mut self, k: Key) -> Action {
         let dur = self.track.as_ref().map_or(0.0, |t| t.duration);
+        if self.on_artist {
+            match k {
+                Key::Ok => {
+                    if let Some(a) = self.track.as_ref().and_then(|t| t.main_artist.as_ref()) {
+                        return Action::OpenArtist(ArtistPreview::from_ref(a));
+                    }
+                }
+                Key::Down => self.on_artist = false,
+                Key::Back => return Action::Back,
+                Key::PlayPause => return Action::Transport(self.toggle()),
+                Key::Quality => return Action::OpenQuality,
+                // Left/Right would seek from a spot that does not look like the transport.
+                _ => {}
+            }
+            return Action::None;
+        }
+        let has_artist = self.track.as_ref().is_some_and(|t| t.main_artist.is_some());
         match k {
             Key::Ok | Key::PlayPause => return Action::Transport(self.toggle()),
             Key::Left | Key::Right | Key::Prev => {
@@ -165,6 +186,8 @@ impl PlayerScreen {
                 self.seek_to = Some(self.pos);
                 return Action::Transport(PlayerCmd::Seek(self.pos));
             }
+            // Up goes to the artist line once there is no lyric left to scroll back to.
+            Key::Up if has_artist && (self.synced || self.lyric_scroll.target <= 0.0) => self.on_artist = true,
             Key::Up | Key::Down if !self.synced => {
                 let n = self.lyrics.as_ref().map_or(0, |l| l.len()) as f32;
                 let d = if k == Key::Down { 1.0 } else { -1.0 };
@@ -210,7 +233,12 @@ impl PlayerScreen {
         let title = fit_text(cx.m, &track.title, 46.0, 640.0);
         out.text(180.0, 780.0, 46.0, t.text, &title);
         let sub = fit_text(cx.m, &format!("{} · {}", track.artist, track.album), 28.0, 640.0);
-        out.text(180.0, 842.0, 28.0, t.text_dim, &sub);
+        if self.on_artist {
+            // The line is the link to the artist: highlighted like a focused row while it has the focus.
+            let w = cx.m.text_width(&sub, 28.0);
+            out.rect(Rect::new(164.0, 832.0, w + 32.0, 52.0), t.surface_focus, 26.0);
+        }
+        out.text(180.0, 842.0, 28.0, if self.on_artist { t.text } else { t.text_dim }, &sub);
 
         // One badge with what is actually playing (codec, bit depth, rate), coloured by the tier:
         // grey/low, cyan/high, white/lossless, amber/max, as in the official client. The device's
@@ -241,7 +269,14 @@ impl PlayerScreen {
             ui::text_centered(out, cx.m, c, 30.0, t.text, "▶");
         }
         // Beside the transport button (444..516), not across it.
-        out.text(bx + 360.0, by + 96.0, 22.0, t.text_dim, "◀ ▶  seek 10s  ·  Q  audio quality");
+        let hint = if self.on_artist {
+            "OK  go to artist  ·  ▼  back"
+        } else if track.main_artist.is_some() {
+            "◀ ▶  seek 10s  ·  ▲  artist  ·  Q  quality"
+        } else {
+            "◀ ▶  seek 10s  ·  Q  audio quality"
+        };
+        out.text(bx + 360.0, by + 96.0, 22.0, t.text_dim, hint);
 
         // Lyrics.
         out.clip(Some(Rect::new(LYRIC_X - 20.0, 60.0, LYRIC_W + 60.0, H - 120.0)));
@@ -287,11 +322,53 @@ mod tests {
     use crate::theme::Theme;
 
     fn track() -> Track {
-        Track { id: 1, title: "T".into(), artist: "A".into(), album: "B".into(), duration: 100.0, art: None }
+        Track { id: 1, title: "T".into(), artist: "A".into(), album: "B".into(), duration: 100.0, art: None, main_artist: None }
     }
 
     fn lines(n: usize) -> Vec<LyricLine> {
         (0..n).map(|i| LyricLine { t: i as f32 * 5.0, text: format!("line {i}") }).collect()
+    }
+
+    fn with_artist() -> Track {
+        Track { main_artist: Some(crate::model::ArtistRef { id: 42, name: "A".into() }), ..track() }
+    }
+
+    #[test]
+    fn up_then_ok_opens_the_tracks_artist() {
+        let mut p = PlayerScreen::new();
+        p.open(with_artist());
+        assert!(matches!(p.on_key(Key::Up), Action::None));
+        match p.on_key(Key::Ok) {
+            Action::OpenArtist(a) => assert_eq!((a.id, a.name.as_str()), (42, "A")),
+            other => panic!("expected the artist page, got {other:?}"),
+        }
+        // Down returns to the transport: OK plays/pauses again.
+        p.on_key(Key::Down);
+        assert!(matches!(p.on_key(Key::Ok), Action::Transport(_)));
+    }
+
+    #[test]
+    fn the_artist_line_does_not_seek_and_a_track_without_artist_has_none() {
+        let mut p = PlayerScreen::new();
+        p.open(with_artist());
+        p.on_key(Key::Up);
+        assert!(matches!(p.on_key(Key::Right), Action::None), "no seek from the artist line");
+        let mut p = PlayerScreen::new();
+        p.open(track());
+        p.on_key(Key::Up);
+        assert!(matches!(p.on_key(Key::Ok), Action::Transport(_)), "nothing to go to");
+    }
+
+    #[test]
+    fn unsynced_lyrics_scroll_back_before_up_reaches_the_artist() {
+        let mut p = PlayerScreen::new();
+        p.open(with_artist());
+        p.set_lyrics(1, lines(20), false);
+        p.on_key(Key::Down);
+        p.on_key(Key::Up);
+        assert!(matches!(p.on_key(Key::Ok), Action::Transport(_)), "first Up scrolled the lyrics");
+        p.on_key(Key::Up);
+        assert!(matches!(p.on_key(Key::Ok), Action::OpenArtist(_)));
     }
 
     #[test]

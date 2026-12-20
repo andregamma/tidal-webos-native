@@ -37,6 +37,7 @@ fn empty() -> Collection {
         art: None,
         meta: String::new(),
         tracks: Vec::new(),
+        artist: None,
     }
 }
 
@@ -49,6 +50,7 @@ async fn album(client: &TidalClient, id: u64) -> Result<Collection, String> {
     match client.get_album(id.to_string()).await {
         Ok(a) => {
             c.title = a.title;
+            c.artist = map::artist_ref(a.artist.id, &a.artist.name);
             c.subtitle = map::join_names(a.artists.iter().map(|x| x.name.as_str()));
             if c.subtitle.is_empty() {
                 c.subtitle = a.artist.name;
@@ -319,6 +321,7 @@ mod tests {
             album: "b".into(),
             duration: 1.0,
             art: None,
+            main_artist: None,
         });
         let page = finish("album", c, None, Some(400), None, Some("boom".into())).unwrap();
         assert_eq!(page.tracks.len(), 1);

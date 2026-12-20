@@ -38,7 +38,7 @@ mod tests {
     use super::*;
 
     fn track(id: u64) -> Track {
-        Track { id, title: format!("T{id}"), artist: "A".into(), album: "B".into(), duration: 60.0, art: None }
+        Track { id, title: format!("T{id}"), artist: "A".into(), album: "B".into(), duration: 60.0, art: None, main_artist: None }
     }
 
     fn tracks(n: u64) -> Vec<Track> {
