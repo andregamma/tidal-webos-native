@@ -6,10 +6,16 @@ use crate::input::Key;
 use crate::model::{ArtistPreview, LyricLine, NowPlaying, Track};
 use crate::quality::Quality;
 use crate::services::{PlayerCmd, StreamInfo};
-use crate::text::fit_text;
+use crate::text::{fit_text, wrap_text};
 use crate::{ui, Cx, H, W};
 
-const LYRIC_PITCH: f32 = 86.0;
+const LYRIC_SIZE: f32 = 44.0;
+/// Distance between the rows of one lyric line that wraps.
+const LYRIC_ROW: f32 = 56.0;
+/// Extra space between two lyric lines (on top of the row height).
+const LYRIC_GAP: f32 = 30.0;
+/// A lyric line wraps instead of being cut; this only bounds a pathological one.
+const LYRIC_MAX_ROWS: usize = 6;
 const LYRIC_X: f32 = 960.0;
 const LYRIC_W: f32 = 860.0;
 
@@ -284,22 +290,39 @@ impl PlayerScreen {
             None => out.text(LYRIC_X, 500.0, 36.0, t.text_dim, "Loading lyrics…"),
             Some(l) if l.is_empty() => out.text(LYRIC_X, 500.0, 36.0, t.text_dim, "No lyrics available"),
             Some(lines) => {
-                let active = if self.synced { self.active_line() } else { usize::MAX };
-                let center = H / 2.0 - 30.0;
                 if !self.synced {
                     out.text(LYRIC_X, 70.0, 24.0, t.text_dim, "Lyrics are not time-synced · Up/Down to scroll");
                 }
-                for (i, line) in lines.iter().enumerate() {
-                    let y = if self.synced { center + (i as f32 - self.lyric_scroll.value) * LYRIC_PITCH } else { 150.0 + (i as f32 - self.lyric_scroll.value) * LYRIC_PITCH };
-                    if y < -LYRIC_PITCH || y > H {
+                // Long lines wrap (as in the official apps), so every line is a block of its own
+                // height and the scroll position (a line index) maps to a y through their tops.
+                // PERF NOTE: wraps every line each frame; fine for a song's few dozen lines.
+                let rows: Vec<Vec<String>> =
+                    lines.iter().map(|l| wrap_text(cx.m, &l.text, LYRIC_SIZE, LYRIC_W, LYRIC_MAX_ROWS)).collect();
+                let height = |i: usize| rows[i].len().max(1) as f32 * LYRIC_ROW;
+                let mut tops = Vec::with_capacity(rows.len());
+                let mut y = 0.0;
+                for i in 0..rows.len() {
+                    tops.push(y);
+                    y += height(i) + LYRIC_GAP;
+                }
+                // Synced: the middle of the current line sits at the centre of the screen.
+                // Unsynced: the top of the first visible line sits under the hint.
+                let (origin, mid) = if self.synced { (H / 2.0 - 30.0, 0.5) } else { (150.0, 0.0) };
+                let anchor_of = |i: usize| tops[i] + height(i) * mid;
+                let v = self.lyric_scroll.value.clamp(0.0, (rows.len() - 1) as f32);
+                let (a, b) = (v.floor() as usize, (v.ceil() as usize).min(rows.len() - 1));
+                let anchor = anchor_of(a) + (anchor_of(b) - anchor_of(a)) * (v - a as f32);
+                let active = if self.synced { self.active_line() } else { usize::MAX };
+                for (i, block) in rows.iter().enumerate() {
+                    let y = origin + tops[i] - anchor;
+                    if y + height(i) < 0.0 || y > H {
                         continue;
                     }
-                    let dist = (i as f32 - self.lyric_scroll.value).abs();
-                    let k = if self.synced { (dist / 3.0).min(1.0) } else { 0.0 };
-                    let col: Color = t.text.lerp(t.text_dim, k).mul_alpha(1.0 - 0.55 * k);
-                    let col = if i == active { t.text } else { col };
-                    let s = fit_text(cx.m, &line.text, 44.0, LYRIC_W);
-                    out.text(LYRIC_X, y, 44.0, col, &s);
+                    // Only the current line stands out; every other line is the same dim colour.
+                    let col: Color = if i == active || !self.synced { t.text } else { t.text_dim };
+                    for (r, row) in block.iter().enumerate() {
+                        out.text(LYRIC_X, y + r as f32 * LYRIC_ROW, LYRIC_SIZE, col, row);
+                    }
                 }
             }
         }
@@ -479,5 +502,42 @@ mod tests {
         p.set_lyrics(1, lines(3), false);
         p.view(&mut out, &cx);
         assert!(!out.cmds.is_empty());
+    }
+
+    #[test]
+    fn long_lyric_lines_wrap_and_only_the_current_line_is_bright() {
+        let mut p = PlayerScreen::new();
+        p.open(track());
+        // MonoMetrics: 22px per char at 44px, so 860px holds 39 chars.
+        let long = "one two three four five six seven eight nine ten eleven twelve".to_string();
+        let mut l = lines(6);
+        l[1].text = long.clone();
+        p.set_lyrics(1, l, true);
+        for _ in 0..(6 * 60) {
+            p.update(1.0 / 60.0); // 6 s in: line 1 (the long one) is current
+        }
+        assert_eq!(p.active_line(), 1);
+        let (theme, m) = (Theme::default(), MonoMetrics);
+        let cx = Cx { theme: &theme, m: &m, images: &crate::images::NoImages, time: 0.0 };
+        let mut out = DrawList::new();
+        p.view(&mut out, &cx);
+        let lyrics: Vec<(f32, Color, String)> = out
+            .cmds
+            .iter()
+            .filter_map(|c| match c {
+                crate::draw::Cmd::Text { x, y, color, text, .. } if *x == LYRIC_X => Some((*y, *color, text.clone())),
+                _ => None,
+            })
+            .collect();
+        assert!(lyrics.iter().all(|(_, _, s)| !s.contains('…')), "{lyrics:?}");
+        let bright: Vec<&(f32, Color, String)> = lyrics.iter().filter(|(_, c, _)| *c == theme.text).collect();
+        assert_eq!(bright.len(), 2, "both rows of the current line, nothing else: {lyrics:?}");
+        let joined = bright.iter().map(|(_, _, s)| s.as_str()).collect::<Vec<_>>().join(" ");
+        assert_eq!(joined, long);
+        assert!(bright[1].0 > bright[0].0, "the second row is below the first");
+        assert!(lyrics.iter().filter(|(_, c, _)| *c != theme.text).all(|(_, c, _)| *c == theme.text_dim));
+        // The next line starts below both rows of the wrapped one.
+        let next = lyrics.iter().find(|(_, _, s)| s == "line 2").expect("line 2 is drawn");
+        assert!(next.0 >= bright[1].0 + LYRIC_ROW, "{lyrics:?}");
     }
 }
