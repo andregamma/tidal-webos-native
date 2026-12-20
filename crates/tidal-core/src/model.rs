@@ -46,9 +46,9 @@ pub enum CollectionKind {
     Mix,
 }
 
-/// A tile on the Home screen. Activating it plays `play` when present (a track) or opens
-/// `open` (an album, a playlist, a mix).
-#[derive(Clone, Debug)]
+/// A tile on the Home screen or in an artist's discography. Activating it plays `play` when
+/// present (a track), opens `open` (an album, a playlist, a mix) or opens `artist`.
+#[derive(Clone, Debug, Default)]
 pub struct Card {
     pub title: String,
     pub subtitle: String,
@@ -58,6 +58,8 @@ pub struct Card {
     pub play: Option<Track>,
     /// Set on album/playlist/mix cards: the page opening it.
     pub open: Option<CollectionRef>,
+    /// Set on artist cards: the artist page to open.
+    pub artist: Option<u64>,
 }
 
 /// The header a collection page shows the moment it opens, taken from the card.
@@ -136,4 +138,56 @@ pub struct Plan {
     pub valid_until: Option<String>,
     /// Best quality the plan allows, as the service labels it (e.g. `HI_RES_LOSSLESS`).
     pub max_quality: Option<String>,
+}
+
+/// The header an artist page shows the moment it opens, taken from whatever opened it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ArtistPreview {
+    pub id: u64,
+    pub name: String,
+    /// Portrait URL template (`{px}`); artist images only come in 160/320/480/750.
+    pub art: Option<String>,
+    pub art_seed: u64,
+}
+
+impl ArtistPreview {
+    /// `None` for cards that are not artists.
+    pub fn from_card(card: &Card) -> Option<Self> {
+        Some(ArtistPreview {
+            id: card.artist?,
+            name: card.title.clone(),
+            art: card.art.clone(),
+            art_seed: card.art_seed,
+        })
+    }
+}
+
+/// An artist page once the backend has answered. Sections the service did not return are empty
+/// (the page hides their tabs).
+#[derive(Clone, Debug, Default)]
+pub struct Artist {
+    pub name: String,
+    pub art: Option<String>,
+    /// `Artist · Songwriter · Producer`.
+    pub roles: String,
+    pub followers: Option<u64>,
+    /// The artist's radio-style mix, opened as a collection.
+    pub mix: Option<String>,
+    /// Most popular tracks, in the service's order.
+    pub top: Vec<Track>,
+    pub albums: Vec<Card>,
+    pub singles: Vec<Card>,
+    /// Other artists' releases this one takes part in (the service's `COMPILATIONS` filter).
+    pub appears_on: Vec<Card>,
+    pub about: Option<ArtistAbout>,
+}
+
+/// The About tab: biography as plain paragraphs (the service's markup removed).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ArtistAbout {
+    pub bio: String,
+    /// Who wrote it, e.g. `TiVo`.
+    pub source: Option<String>,
+    /// Official links: (site name, URL).
+    pub links: Vec<(String, String)>,
 }

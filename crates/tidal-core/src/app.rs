@@ -5,10 +5,10 @@ use crate::i18n;
 use crate::images::Images;
 use crate::input::Key;
 use crate::quality::Quality;
-use crate::model::{CollectionPreview, CollectionRef, Track};
+use crate::model::{ArtistPreview, CollectionPreview, CollectionRef, Track};
 use crate::queue::Queue;
 use crate::screens::{
-    collection::CollectionScreen, home::HomeScreen, liked::LikedScreen, login::LoginScreen,
+    artist::ArtistScreen, collection::CollectionScreen, home::HomeScreen, liked::LikedScreen, login::LoginScreen,
     player::PlayerScreen, settings::SettingsScreen,
     sidebar::{Sidebar, NOW_PLAYING, SETTINGS}, Action,
 };
@@ -25,6 +25,8 @@ pub enum Route {
     Liked,
     /// An album, a playlist or a mix, opened from a card.
     Collection,
+    /// An artist's page, opened from a card.
+    Artist,
     Player,
     Settings,
 }
@@ -39,14 +41,45 @@ enum Focus {
 
 /// A page pushed on top of a sidebar page (an album, an artist...). Each keeps its own screen, so
 /// Back shows the page below exactly as it was left, without loading it again.
+/// Boxed: a screen is large, and the stack moves them around.
 enum Page {
-    Collection(CollectionScreen),
+    Collection(Box<CollectionScreen>),
+    Artist(Box<ArtistScreen>),
 }
 
 impl Page {
     fn route(&self) -> Route {
         match self {
             Page::Collection(_) => Route::Collection,
+            Page::Artist(_) => Route::Artist,
+        }
+    }
+
+    fn on_key(&mut self, k: Key) -> Action {
+        match self {
+            Page::Collection(c) => c.on_key(k),
+            Page::Artist(a) => a.on_key(k),
+        }
+    }
+
+    fn update(&mut self, dt: f32) {
+        match self {
+            Page::Collection(c) => c.update(dt),
+            Page::Artist(a) => a.update(dt),
+        }
+    }
+
+    fn set_bottom_inset(&mut self, px: f32) {
+        match self {
+            Page::Collection(c) => c.set_bottom_inset(px),
+            Page::Artist(a) => a.set_bottom_inset(px),
+        }
+    }
+
+    fn view(&self, out: &mut DrawList, cx: &Cx, content_focused: bool) {
+        match self {
+            Page::Collection(c) => c.view(out, cx, content_focused),
+            Page::Artist(a) => a.view(out, cx, content_focused),
         }
     }
 }
@@ -75,6 +108,8 @@ pub enum Start {
     Settings,
     /// The empty collection layout (for `--screen=collection`).
     Collection,
+    /// The artist page while it loads (for `--screen=artist`).
+    Artist,
 }
 
 pub struct App {
@@ -111,6 +146,8 @@ pub struct App {
     back_guard: f32,
     /// Set while Back on the sidebar is asking whether to close the app (see [`ExitDialog`]).
     exit_dialog: Option<ExitDialog>,
+    /// Debug (`--artist=ID`): the artist page to open once signed in.
+    open_artist: Option<u64>,
 }
 
 impl App {
@@ -139,6 +176,7 @@ impl App {
             quality: Quality::default(),
             back_guard: 0.0,
             exit_dialog: None,
+            open_artist: None,
         };
         app.settings.set_quality(app.quality);
         match start {
@@ -158,7 +196,12 @@ impl App {
                     art: None,
                     art_seed: 0,
                 });
-                app.push_page(Page::Collection(page));
+                app.push_page(Page::Collection(Box::new(page)));
+            }
+            Start::Artist => {
+                let mut page = ArtistScreen::default();
+                page.open(ArtistPreview { id: 0, name: "Artist".into(), art: None, art_seed: 0 });
+                app.push_page(Page::Artist(Box::new(page)));
             }
         }
         app
@@ -269,18 +312,18 @@ impl App {
         self.goto(route);
     }
 
-    /// The collection page on screen, if that is what is on top.
-    fn top_collection(&mut self) -> Option<&mut CollectionScreen> {
-        match self.pages.last_mut() {
-            Some(Page::Collection(c)) => Some(c),
-            _ => None,
-        }
-    }
-
     /// Where a loaded collection goes: the newest page showing it (it may no longer be on top).
     fn collection_for(&mut self, r: &CollectionRef) -> Option<&mut CollectionScreen> {
         self.pages.iter_mut().rev().find_map(|p| match p {
-            Page::Collection(c) if c.showing() == Some(r) => Some(c),
+            Page::Collection(c) if c.showing() == Some(r) => Some(c.as_mut()),
+            _ => None,
+        })
+    }
+
+    /// Where a loaded artist goes: the newest page showing it.
+    fn artist_for(&mut self, id: u64) -> Option<&mut ArtistScreen> {
+        self.pages.iter_mut().rev().find_map(|p| match p {
+            Page::Artist(a) if a.showing() == Some(id) => Some(a.as_mut()),
             _ => None,
         })
     }
@@ -373,6 +416,19 @@ impl App {
         self.send(Cmd::LoadAccount);
         self.goto(route);
         self.focus = Focus::Content;
+        if let Some(id) = self.open_artist.take() {
+            let mut page = ArtistScreen::default();
+            page.open(ArtistPreview { id, name: String::new(), art: None, art_seed: id });
+            self.send(Cmd::LoadArtist(id));
+            self.push_page(Page::Artist(Box::new(page)));
+        }
+    }
+
+    /// Debug: open this artist's page as soon as the app is signed in (the simulator's
+    /// `--artist=ID`, for looking at a live artist page without navigating to one).
+    pub fn with_artist_on_start(mut self, id: u64) -> Self {
+        self.open_artist = Some(id);
+        self
     }
 
     fn goto(&mut self, route: Route) {
@@ -435,6 +491,16 @@ impl App {
                         page.set_failed(m);
                     }
                 }
+                Evt::Artist(id, a) => {
+                    if let Some(page) = self.artist_for(id) {
+                        page.set_artist(a);
+                    }
+                }
+                Evt::ArtistFailed(id, m) => {
+                    if let Some(page) = self.artist_for(id) {
+                        page.set_failed(m);
+                    }
+                }
                 Evt::Account(account) => self.settings.set_account(account),
                 Evt::Lyrics { track_id, lines, synced } => self.player.set_lyrics(track_id, lines, synced),
                 Evt::StreamInfo(i) => self.player.set_stream_info(i),
@@ -468,7 +534,7 @@ impl App {
         }
         // Play/pause works on every page that shows the bar (the player screen handles it itself).
         if k == Key::PlayPause
-            && matches!(self.route, Route::Home | Route::Liked | Route::Settings | Route::Collection)
+            && matches!(self.route, Route::Home | Route::Liked | Route::Settings | Route::Collection | Route::Artist)
         {
             self.toggle_playback();
             return;
@@ -508,7 +574,7 @@ impl App {
                     _ => {}
                 }
             }
-            Route::Home | Route::Liked | Route::Settings | Route::Collection => match self.focus {
+            Route::Home | Route::Liked | Route::Settings | Route::Collection | Route::Artist => match self.focus {
                 Focus::Sidebar => match k {
                     Key::Up => self.sidebar.move_sel(-1),
                     Key::Down => self.sidebar.move_sel(1),
@@ -531,8 +597,8 @@ impl App {
                     let action = match self.route {
                         Route::Home => self.home.on_key(k),
                         Route::Settings => self.settings.on_key(k),
-                        Route::Collection => match self.top_collection() {
-                            Some(c) => c.on_key(k),
+                        Route::Collection | Route::Artist => match self.pages.last_mut() {
+                            Some(page) => page.on_key(k),
                             None => Action::None,
                         },
                         _ => self.liked.on_key(k),
@@ -555,7 +621,14 @@ impl App {
                             let mut page = CollectionScreen::default();
                             page.open(p);
                             self.send(Cmd::LoadCollection(r));
-                            self.push_page(Page::Collection(page));
+                            self.push_page(Page::Collection(Box::new(page)));
+                        }
+                        Action::OpenArtist(p) => {
+                            let id = p.id;
+                            let mut page = ArtistScreen::default();
+                            page.open(p);
+                            self.send(Cmd::LoadArtist(id));
+                            self.push_page(Page::Artist(Box::new(page)));
                         }
                         Action::Toast(m) => self.toast = Some((m, 3.0)),
                         Action::SetLocale(code) => self.change_locale(code),
@@ -612,7 +685,7 @@ impl App {
         match self.route {
             Route::Home => self.home.update(dt),
             Route::Liked => self.liked.update(dt),
-            Route::Collection => self.update_top_page(dt),
+            Route::Collection | Route::Artist => self.update_top_page(dt),
             Route::Settings => self.settings.update(dt),
             Route::Player | Route::Login => {}
         }
@@ -620,9 +693,7 @@ impl App {
         self.home.set_bottom_inset(inset);
         self.liked.set_bottom_inset(inset);
         for page in &mut self.pages {
-            match page {
-                Page::Collection(c) => c.set_bottom_inset(inset),
-            }
+            page.set_bottom_inset(inset);
         }
         self.settings.set_bottom_inset(inset);
         self.minibar.update(dt, self.bar_available());
@@ -644,9 +715,8 @@ impl App {
     }
 
     fn update_top_page(&mut self, dt: f32) {
-        match self.pages.last_mut() {
-            Some(Page::Collection(c)) => c.update(dt),
-            None => {}
+        if let Some(page) = self.pages.last_mut() {
+            page.update(dt);
         }
     }
 
@@ -659,10 +729,11 @@ impl App {
             Route::Login => self.login.view(out, &cx),
             Route::Home => self.home.view(out, &cx, content_focused),
             Route::Liked => self.liked.view(out, &cx, content_focused),
-            Route::Collection => match self.pages.last() {
-                Some(Page::Collection(c)) => c.view(out, &cx, content_focused),
-                None => {}
-            },
+            Route::Collection | Route::Artist => {
+                if let Some(page) = self.pages.last() {
+                    page.view(out, &cx, content_focused);
+                }
+            }
             Route::Player => self.player.view(out, &cx),
             Route::Settings => self.settings.view(out, &cx, content_focused),
         }
@@ -673,7 +744,7 @@ impl App {
             self.minibar.view(out, &cx, &np, self.focus == Focus::Bar);
         }
 
-        if matches!(self.route, Route::Home | Route::Liked | Route::Settings | Route::Collection) {
+        if matches!(self.route, Route::Home | Route::Liked | Route::Settings | Route::Collection | Route::Artist) {
             let current = match self.route {
                 Route::Home => 0,
                 Route::Liked => 1,
@@ -726,7 +797,7 @@ impl App {
 /// `HI_RES_LOSSLESS` is the tier this app exists for: anything else is "not HiRes".
 /// Routes that live on the page stack (as opposed to the sidebar pages and full-screen routes).
 fn is_stacked(route: Route) -> bool {
-    matches!(route, Route::Collection)
+    matches!(route, Route::Collection | Route::Artist)
 }
 
 fn is_hi_res(quality: &str) -> bool {
@@ -749,7 +820,7 @@ mod tests {
         let track = Track { id: 7, title: "T".into(), artist: "A".into(), album: "B".into(), duration: 60.0, art: None };
         let shelf = Shelf {
             title: "S".into(),
-            cards: vec![Card { title: "c".into(), subtitle: "s".into(), art_seed: 1, art: None, play: Some(track), open: None }],
+            cards: vec![Card { title: "c".into(), subtitle: "s".into(), art_seed: 1, art: None, play: Some(track), open: None, artist: None }],
         };
         backend.tx.send(Evt::Home(vec![shelf])).unwrap();
 
@@ -782,7 +853,7 @@ mod tests {
             title: "S".into(),
             cards: ids
                 .iter()
-                .map(|&i| Card { title: "c".into(), subtitle: "s".into(), art_seed: i, art: None, play: Some(track(i)), open: None })
+                .map(|&i| Card { title: "c".into(), subtitle: "s".into(), art_seed: i, art: None, play: Some(track(i)), open: None, artist: None })
                 .collect(),
         }
     }
@@ -1070,6 +1141,7 @@ mod tests {
             art: None,
             play: None,
             open: Some(CollectionRef::Album(id)),
+            artist: None,
         }
     }
 
@@ -1147,12 +1219,13 @@ mod tests {
             art: None,
             art_seed: 0,
         });
-        app.push_page(Page::Collection(page));
+        app.push_page(Page::Collection(Box::new(page)));
     }
 
     fn top_title(app: &App) -> Option<String> {
         match app.pages.last() {
             Some(Page::Collection(c)) => c.showing().map(|r| format!("{r:?}")),
+            Some(Page::Artist(a)) => a.showing().map(|id| format!("Artist({id})")),
             None => None,
         }
     }
@@ -1209,6 +1282,37 @@ mod tests {
             app.back_guard = 0.0;
             press(&mut app, Key::Back);
         }
+        assert_eq!(app.route(), Route::Home);
+    }
+
+    #[test]
+    fn artist_card_opens_the_artist_whose_album_stacks_on_top_and_back_unwinds() {
+        let (app_side, be) = channel_pair();
+        let mut app = App::new(app_side, Theme::default(), Start::Home);
+        let artist_card = Card { title: "Band".into(), subtitle: "Artist".into(), art_seed: 5, artist: Some(5), ..Card::default() };
+        be.tx.send(Evt::Home(vec![Shelf { title: "S".into(), cards: vec![artist_card] }])).unwrap();
+        settle(&mut app);
+        press(&mut app, Key::Ok);
+        assert_eq!(app.route(), Route::Artist);
+        assert!(be.rx.try_iter().any(|c| matches!(c, Cmd::LoadArtist(5))));
+
+        let album = Card { title: "Record".into(), open: Some(CollectionRef::Album(9)), ..Card::default() };
+        let loaded = crate::model::Artist { name: "Band".into(), albums: vec![album], ..Default::default() };
+        // An answer for another artist is ignored; this one fills the page.
+        be.tx.send(Evt::Artist(6, crate::model::Artist { name: "Other".into(), ..Default::default() })).unwrap();
+        be.tx.send(Evt::Artist(5, loaded)).unwrap();
+        settle(&mut app);
+        assert!(texts(&app).iter().any(|s| s == "Record"));
+        assert!(!texts(&app).iter().any(|s| s == "Other"));
+
+        press(&mut app, Key::Down); // the only tab (Albums) -> the grid
+        press(&mut app, Key::Ok);
+        assert_eq!(app.route(), Route::Collection);
+        assert!(be.rx.try_iter().any(|c| matches!(c, Cmd::LoadCollection(CollectionRef::Album(9)))));
+        press(&mut app, Key::Back);
+        assert_eq!(app.route(), Route::Artist);
+        assert!(texts(&app).iter().any(|s| s == "Record"), "the artist page is as it was left");
+        press(&mut app, Key::Back);
         assert_eq!(app.route(), Route::Home);
     }
 

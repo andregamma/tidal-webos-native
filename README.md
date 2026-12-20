@@ -34,6 +34,11 @@ are the main reason this is public.
   its tracks (paged in the backend, capped at 500 with the count shown). A mix's header comes
   from its own page (the Home card's is kept if that call fails). Playing a track opens the
   player, and playback continues through the rest of the page; Back returns to the collection.
+* **Artists** — artist cards open a page with the portrait, roles and follower count, **Play**
+  (the popular tracks) and **Artist mix**, and tabs for Popular, Albums, EPs & Singles, Appears on
+  and About (the biography). A tab shows as soon as it has the focus; empty sections have no tab.
+  Albums are collapsed to one entry per release (the service lists every edition). Pages opened
+  from content stack, so Back from an album returns to its artist.
 * **Player** — `tidal-player` streams the track over HTTP, decodes it with symphonia and feeds a
   PCM queue that `tidal-sdl` plays through SDL. Play/pause, seek, a quality badge with the stream's
   real specs (`FLAC · 24-bit / 96 kHz`) and lyrics. The lyrics are **plain text you scroll with
@@ -148,8 +153,10 @@ See ARCHITECTURE.md. Short version: `tidal-core` (pure UI logic, testable) →
   redirect still depends on the client id you use (see `docs/relay.md`).
 * Protected streams are not played: tracks the service marks as encrypted fail with a message
   instead of being decrypted (see `docs/audio.md`).
-* No search yet, no manual add-to-queue, and no artist pages: Home, Liked and the
-  album/playlist/mix pages are the whole library.
+* No search yet and no manual add-to-queue: Home, Liked, the album/playlist/mix pages and the
+  artist pages are the whole library. An artist page opens from a Home card only (not yet from the
+  player or an album). The device-code (fallback) sign-in is untested against the OpenAPI v2 profile
+  the About tab uses; the backend falls back to the v1 biography if it is refused.
 * Font is Inter (SIL OFL, see `assets/fonts`), with DejaVu Sans kept as a fallback for the few
   symbols Inter lacks (the sidebar's gear). No shaping, kerning, RTL or emoji.
 

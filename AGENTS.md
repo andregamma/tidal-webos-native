@@ -40,7 +40,9 @@ make relay-check  # relay type-check for wasm32-unknown-unknown
   `cargo run -p tidal-sdl -- --screen=home --keys=down,right,ok --screenshot=out.png`
   (`--screen=` skips the boot, so the screen is the empty layout, not live content)
 * Useful flags: `--screen=`, `--keys=`, `--screenshot=`, `--size=3840x2160`,
-  `--hud`, `--no-vsync`, `--play-url=` (play a URL directly).
+  `--hud`, `--no-vsync`, `--play-url=` (play a URL directly), `--artist=ID` (sign in as usual,
+  then open that artist's page: a live page to screenshot; prefix `--keys` with a few `up` so the
+  keys arrive after it has loaded).
 * There is no formatter/rustfmt config; match the surrounding style (4 spaces,
   ~100 columns, doc comments in English).
 

@@ -4,7 +4,7 @@
 //! frame. A backend thread (`tidal-api`, on the `tidlers` crate) does the slow
 //! work. The UI never talks to the service itself.
 
-use crate::model::{Account, Collection, CollectionRef, LyricLine, Shelf, Track};
+use crate::model::{Account, Artist, Collection, CollectionRef, LyricLine, Shelf, Track};
 use std::sync::mpsc::{channel, Receiver, Sender};
 
 /// Where the audio bytes come from. Produced by a backend, consumed by the player.
@@ -74,6 +74,8 @@ pub enum Cmd {
     LoadLiked,
     /// Open an album, a playlist or a mix: header (when the service has one) and its tracks.
     LoadCollection(CollectionRef),
+    /// Open an artist: header, top tracks, discography and biography, in one answer.
+    LoadArtist(u64),
     LoadLyrics(u64),
     /// Name, e-mail and plan of the signed-in account (Settings page).
     LoadAccount,
@@ -115,6 +117,10 @@ pub enum Evt {
     Collection(CollectionRef, Collection),
     /// The collection could not be loaded; the page shows this instead of a skeleton.
     CollectionFailed(CollectionRef, String),
+    /// An artist page finished loading (matched to its page by the id).
+    Artist(u64, Artist),
+    /// The artist could not be loaded; the page shows this instead of a skeleton.
+    ArtistFailed(u64, String),
     Account(Account),
     /// `synced = false` means plain text without usable timestamps.
     Lyrics { track_id: u64, lines: Vec<LyricLine>, synced: bool },
