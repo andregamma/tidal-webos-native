@@ -290,8 +290,9 @@ fn link_label(kind: &str) -> String {
     }
 }
 
-/// The biography as plain text: `[wimpLink ...]Name[/wimpLink]` keeps `Name`, `<br/>` breaks the
-/// line, other tags go, the common entities are decoded and runs of blank lines collapse to one.
+/// The biography as plain text: `[wimpLink ...]Name[/wimpLink]` keeps `Name`, other tags go and the
+/// common entities are decoded. The service separates paragraphs with a single `<br/>` (or a line
+/// break), so every break, single or repeated, becomes one blank line between paragraphs.
 pub(super) fn clean_bio(raw: &str) -> String {
     let mut out = String::with_capacity(raw.len());
     let mut rest = raw;
@@ -328,21 +329,7 @@ pub(super) fn clean_bio(raw: &str) -> String {
     }
     out.push_str(rest);
 
-    // Trim every line and keep at most one blank line between paragraphs.
-    let mut text = String::new();
-    let mut blank = 0;
-    for line in out.lines().map(str::trim) {
-        if line.is_empty() {
-            blank += 1;
-            continue;
-        }
-        if !text.is_empty() {
-            text.push_str(if blank > 0 { "\n\n" } else { "\n" });
-        }
-        blank = 0;
-        text.push_str(line);
-    }
-    text
+    out.lines().map(str::trim).filter(|l| !l.is_empty()).collect::<Vec<_>>().join("\n\n")
 }
 
 #[cfg(test)]
@@ -422,6 +409,13 @@ mod tests {
             "Kaytranada is known for a colorful array of sounds that veers from J Dilla-inspired \
              beats.\n\nR&B \"roots\"."
         );
+    }
+
+    #[test]
+    fn a_single_break_separates_paragraphs() {
+        // The service's own shape: one `<br/>` between paragraphs, no newline characters.
+        assert_eq!(clean_bio("First paragraph.<br/>Second one.<br />Third."), "First paragraph.\n\nSecond one.\n\nThird.");
+        assert_eq!(clean_bio("Line one.\nLine two."), "Line one.\n\nLine two.");
     }
 
     #[test]
