@@ -982,11 +982,11 @@ impl Backend {
         match self.rt.block_on(collection::fetch(client, r.clone())) {
             Ok(c) => {
                 diag::log(&format!("collection: {r:?} -> {} tracks", c.tracks.len()));
-                send(Evt::Collection(c));
+                send(Evt::Collection(r, c));
             }
             Err(e) => {
                 diag::log(&format!("collection: {r:?} failed: {e}"));
-                send(Evt::CollectionFailed(format!("Could not open this collection: {e}")));
+                send(Evt::CollectionFailed(r, format!("Could not open this collection: {e}")));
             }
         }
     }

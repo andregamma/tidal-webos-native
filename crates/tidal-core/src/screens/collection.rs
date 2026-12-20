@@ -2,7 +2,7 @@ use super::Action;
 use crate::draw::DrawList;
 use crate::geom::Rect;
 use crate::input::Key;
-use crate::model::{Collection, CollectionKind, CollectionPreview, Track};
+use crate::model::{Collection, CollectionKind, CollectionPreview, CollectionRef, Track};
 use crate::screens::sidebar::COLLAPSED_W;
 use crate::text::fit_text;
 use crate::widgets::tracklist::{self, TrackList};
@@ -82,6 +82,11 @@ impl CollectionScreen {
 
     pub fn set_bottom_inset(&mut self, px: f32) {
         self.list.set_bottom_inset(px);
+    }
+
+    /// The collection this page was opened for (backend answers are matched against it).
+    pub fn showing(&self) -> Option<&CollectionRef> {
+        self.preview.as_ref().map(|p| &p.r)
     }
 
     pub fn update(&mut self, dt: f32) {
