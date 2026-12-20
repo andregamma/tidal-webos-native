@@ -72,23 +72,40 @@ pub fn hash_str(s: &str) -> u64 {
 /// Sizes the image CDN serves (`{px}x{px}`); a request is rounded up to the next one so a 4K
 /// drawable never asks for an odd width. 1920 caps anything larger.
 const ART_SIZES: [u32; 5] = [160, 320, 640, 1280, 1920];
+/// Artist portraits come in other sizes: 640 and 1280 answer 403 (checked against the CDN).
+const PORTRAIT_SIZES: [u32; 4] = [160, 320, 480, 750];
 
 /// Size to request for a cover authored at `base` logical px: the same artwork drawn on a 4K
 /// drawable covers twice as many physical pixels, so ask for twice the pixels instead of
 /// upscaling (which is what made covers the softest thing on screen).
 fn art_px(base: u32, density: f32) -> u32 {
+    pick_px(&ART_SIZES, base, density)
+}
+
+/// The smallest size in `sizes` that covers `base` logical px at `density`, else the largest.
+fn pick_px(sizes: &[u32], base: u32, density: f32) -> u32 {
     let want = (base as f32 * density.max(1.0)).round() as u32;
-    ART_SIZES.iter().copied().find(|s| *s >= want).unwrap_or(1920)
+    let largest = sizes.last().copied().unwrap_or(want);
+    sizes.iter().copied().find(|s| *s >= want).unwrap_or(largest)
 }
 
 /// Cover image if loaded, placeholder art otherwise. `art` is a URL template
 /// (`{px}` is replaced with the physical size); a missing image is requested from the platform.
 pub fn cover(out: &mut DrawList, cx: &Cx, rect: Rect, seed: u64, art_tpl: Option<&str>, px: u32, radius: f32) {
+    image_at(out, cx, rect, seed, art_tpl, art_px(px, cx.images.density()), radius);
+}
+
+/// An artist's portrait, round, at the sizes the CDN has for portraits.
+pub fn portrait(out: &mut DrawList, cx: &Cx, rect: Rect, seed: u64, art_tpl: Option<&str>, px: u32) {
+    let px = pick_px(&PORTRAIT_SIZES, px, cx.images.density());
+    image_at(out, cx, rect, seed, art_tpl, px, rect.w.min(rect.h) / 2.0);
+}
+
+fn image_at(out: &mut DrawList, cx: &Cx, rect: Rect, seed: u64, art_tpl: Option<&str>, px: u32, radius: f32) {
     let Some(tpl) = art_tpl else {
         art(out, rect, seed, radius);
         return;
     };
-    let px = art_px(px, cx.images.density());
     let key = hash_str(tpl) ^ (px as u64).wrapping_mul(0x9E37_79B9);
     match cx.images.state(key) {
         ImgState::Ready => out.image(rect, key, radius),
@@ -103,7 +120,7 @@ pub fn cover(out: &mut DrawList, cx: &Cx, rect: Rect, seed: u64, art_tpl: Option
 /// Rounded label ("chip"); returns its width so the next one can be placed after it.
 #[cfg(test)]
 mod tests {
-    use super::{art_px, cover};
+    use super::{art_px, cover, pick_px, PORTRAIT_SIZES};
     use crate::draw::DrawList;
     use crate::geom::Rect;
     use crate::images::{ImgState, Images};
@@ -143,6 +160,14 @@ mod tests {
         // Rounded up to the next size the CDN serves, and capped at the largest.
         assert_eq!(art_px(320, 3.0), 1280);
         assert_eq!(art_px(640, 4.0), 1920);
+    }
+
+    #[test]
+    fn portraits_use_the_sizes_the_cdn_has_for_them() {
+        assert_eq!(pick_px(&PORTRAIT_SIZES, 240, 1.0), 320);
+        assert_eq!(pick_px(&PORTRAIT_SIZES, 240, 2.0), 480);
+        assert_eq!(pick_px(&PORTRAIT_SIZES, 260, 2.0), 750, "640 does not exist for portraits");
+        assert_eq!(pick_px(&PORTRAIT_SIZES, 240, 4.0), 750);
     }
 }
 

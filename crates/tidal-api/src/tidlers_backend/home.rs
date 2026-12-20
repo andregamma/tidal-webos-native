@@ -130,6 +130,7 @@ fn card(item: &Value) -> Option<Card> {
                     art,
                 }),
                 open: None,
+                artist: None,
             })
         }
         "ALBUM" => {
@@ -141,6 +142,7 @@ fn card(item: &Value) -> Option<Card> {
                 art: data.get("cover").and_then(Value::as_str).map(map::art_template),
                 play: None,
                 open: Some(CollectionRef::Album(id)),
+                artist: None,
             })
         }
         "PLAYLIST" => {
@@ -156,6 +158,7 @@ fn card(item: &Value) -> Option<Card> {
                     .get("uuid")
                     .and_then(Value::as_str)
                     .map(|u| CollectionRef::Playlist(u.to_string())),
+                artist: None,
             })
         }
         "MIX" => {
@@ -174,16 +177,21 @@ fn card(item: &Value) -> Option<Card> {
                 play: None,
                 // The page shows this card's header until the mix's own one arrives.
                 open: Some(CollectionRef::Mix(id.to_string())),
+                artist: None,
             })
         }
-        "ARTIST" => Some(Card {
-            title: text(data, "name")?,
-            subtitle: "Artist".into(),
-            art_seed: data.get("id").and_then(Value::as_u64)?,
-            art: data.get("picture").and_then(Value::as_str).map(map::art_template),
-            play: None,
-            open: None,
-        }),
+        "ARTIST" => {
+            let id = data.get("id").and_then(Value::as_u64)?;
+            Some(Card {
+                title: text(data, "name")?,
+                subtitle: "Artist".into(),
+                art_seed: id,
+                art: data.get("picture").and_then(Value::as_str).map(map::art_template),
+                play: None,
+                open: None,
+                artist: Some(id),
+            })
+        }
         // "DEEP_LINK" => Some(Card {
         //     title: text(data, "title")?,
         //     subtitle: text(data, "subtitle").unwrap_or_default(),

@@ -105,6 +105,8 @@ struct Opts {
     theme: PathBuf,
     hud: bool,    vsync: bool,
 
+    /// Debug: open this artist once signed in.
+    artist: Option<u64>,
     /// Debug: play this URL directly, without any service (e.g. a local FLAC over http).
     play_url: Option<String>,
     mime: String,
@@ -121,6 +123,7 @@ fn parse_args() -> Opts {
         theme: PathBuf::from("assets/theme.json"),
         hud: false,
         vsync: true,
+        artist: None,
         play_url: None,
         mime: String::new(),
         duration: 600.0,
@@ -134,6 +137,7 @@ fn parse_args() -> Opts {
                     "liked" => Start::Liked,
                     "settings" => Start::Settings,
                     "collection" => Start::Collection,
+                    "artist" => Start::Artist,
                     _ => Start::Login,
                 }
             }
@@ -148,12 +152,13 @@ fn parse_args() -> Opts {
             "--theme" => o.theme = PathBuf::from(v),
             "--hud" => o.hud = true,
             "--no-vsync" => o.vsync = false,
+            "--artist" => o.artist = v.parse().ok(),
             "--play-url" => o.play_url = Some(v.to_string()),
             "--mime" => o.mime = v.to_string(),
             "--duration" => o.duration = v.parse().unwrap_or(600.0),
             "--help" | "-h" => {
                 println!(
-                    "tidal-webos [--screen=login|home|liked|settings|collection] [--size=WxH] [--play-url=URL --mime=audio/flac] [--theme=path] [--hud] [--no-vsync]\n        \
+                    "tidal-webos [--screen=login|home|liked|settings|collection|artist] [--artist=ID] [--size=WxH] [--play-url=URL --mime=audio/flac] [--theme=path] [--hud] [--no-vsync]\n        \
                      [--screenshot=out.png [--frames=N] [--keys=down,right,ok,...]]"
                 );
                 std::process::exit(0);
@@ -317,6 +322,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut app = App::new(ch.app, theme, opts.start)
         .with_locale(&saved.locale)
         .with_quality(saved_quality);
+    if let Some(id) = opts.artist {
+        app = app.with_artist_on_start(id);
+    }
     let mut list = DrawList::new();
     let loader = tidal_img::Loader::new(2);
     let mut events = sdl.event_pump()?;

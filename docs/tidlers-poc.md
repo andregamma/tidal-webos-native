@@ -19,9 +19,10 @@ Code: `crates/tidal-api/src/tidlers_backend/` (`mod.rs` adapter, `map.rs` pure m
 | `StartLoginFallback` | `get_oauth_link()` → `Evt::LoginCode` (QR) → `wait_for_oauth(...)`. Library timeout → new code automatically (max 6). |
 | `CancelLogin` | Taken inside the PKCE wait: stops polling the relay without waiting for the timeout. |
 | `LoadLiked` | `get_collection_track_favorites`, pages of 100 up to 1000 tracks → `Track` (artists joined, version appended). A later page failing keeps what arrived. |
-| `LoadHome` | `get_home_feed(40)` → horizontal lists → shelves. Album/playlist/mix cards carry a `CollectionRef`; artists still only toast. |
+| `LoadHome` | Raw `/home/feed/static` (see `home.rs`) → horizontal lists → shelves. Album/playlist/mix cards carry a `CollectionRef`, artist cards an artist id. |
 | `LoadCollection` | Album: `get_album` (header, not fatal) + `get_album_items`. Playlist: `get_playlist` + `get_playlist_items(INDEX, ASC)`. Mix: `get_mix_info` (header, not fatal) + `get_mix_tracks`, concurrently. Pages of 100, capped at 500; a page failing after some tracks keeps them and says so in the meta line. |
-| `LoadLyrics` | `get_track_lyrics` → LRC parser. Timestamps ⇒ synced; otherwise "unsynced" mode (static text, Up/Down scroll). No lyrics / error ⇒ empty list. |
+| `LoadArtist` | Concurrently: `get_artist` (header, required), `get_artist_tracks(20)`, `get_artist_albums_filtered` × `ALBUMS`/`EPSANDSINGLES`/`COMPILATIONS` (pages of 100, up to 300 each, editions collapsed) and the v2 `get_artist_profile` (followers, links, biography); `get_artist_bio` (v1) only when v2 has no biography. Any section but the header may fail and is left empty. |
+| `LoadLyrics` | `get_track_lyrics` → `subtitles` (LRC) else `lyrics` → LRC parser. Timestamps ⇒ synced; otherwise "unsynced" mode (static text, Up/Down scroll). No lyrics / error ⇒ empty list. |
 | `Logout` | Delete session file. |
 
 Core changes this required: `Card.play` is now `Option<Track>` (+ `art_url`), `Evt::Lyrics`

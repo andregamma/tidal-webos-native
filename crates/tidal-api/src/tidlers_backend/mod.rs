@@ -13,6 +13,7 @@
 //! * The library is async; this thread owns a current-thread tokio runtime and
 //!   blocks on one command at a time.
 
+mod artist;
 mod collection;
 mod home;
 mod map;
@@ -513,6 +514,7 @@ impl Backend {
             Cmd::LoadHome => self.load_home(send),
             Cmd::LoadLiked => self.load_liked(send),
             Cmd::LoadCollection(r) => self.load_collection(r, send),
+            Cmd::LoadArtist(id) => self.load_artist(id, send),
             Cmd::LoadLyrics(id) => self.load_lyrics(id, send),
             Cmd::LoadAccount => self.load_account(send),
             Cmd::SetLocale(code) => self.set_locale(&code, send),
@@ -987,6 +989,30 @@ impl Backend {
             Err(e) => {
                 diag::log(&format!("collection: {r:?} failed: {e}"));
                 send(Evt::CollectionFailed(r, format!("Could not open this collection: {e}")));
+            }
+        }
+    }
+
+    fn load_artist(&mut self, id: u64, send: &dyn Fn(Evt)) {
+        if !self.ensure_ready(send) {
+            return;
+        }
+        let Some(client) = self.client.as_ref() else { return };
+        match self.rt.block_on(artist::fetch(client, id)) {
+            Ok(a) => {
+                diag::log(&format!(
+                    "artist {id}: {} top, {} albums, {} singles, {} appears on, bio {}",
+                    a.top.len(),
+                    a.albums.len(),
+                    a.singles.len(),
+                    a.appears_on.len(),
+                    a.about.as_ref().map_or(0, |b| b.bio.len())
+                ));
+                send(Evt::Artist(id, a));
+            }
+            Err(e) => {
+                diag::log(&format!("artist {id} failed: {e}"));
+                send(Evt::ArtistFailed(id, format!("Could not open this artist: {e}")));
             }
         }
     }

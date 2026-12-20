@@ -99,10 +99,11 @@ texture cache trimmed to 32 entries to keep the extra memory bounded.
   frame, 6 vertices per quad instead of indices/instancing.
 
 ## 5. Service seam
-Protocol (M1, plus collections): `Cmd::{Boot, StartLogin, StartLoginFallback, CancelLogin, Logout,
-LoadHome, LoadLiked, LoadCollection, LoadLyrics, LoadAccount, SetLocale, SetQuality, Play}`,
-`Evt::{LoginRequired, PkceLogin, FallbackOffered, LoginCancelled, LoginCode, LoggedIn{max_quality},
-LoginFailed, Home, Liked, Collection, CollectionFailed, Account, Lyrics, Error}`.
+Protocol (M1, plus collections and artists): `Cmd::{Boot, StartLogin, StartLoginFallback,
+CancelLogin, Logout, LoadHome, LoadLiked, LoadCollection, LoadArtist, LoadLyrics, LoadAccount,
+SetLocale, SetQuality, Play}`, `Evt::{LoginRequired, PkceLogin, FallbackOffered, LoginCancelled,
+LoginCode, LoggedIn{max_quality}, LoginFailed, Home, Liked, Collection, CollectionFailed, Artist,
+ArtistFailed, Account, Lyrics, Error}`.
 `tidal-api::tidlers_backend` adapts the `tidlers` crate (async, own tokio runtime) to this protocol.
 
 `services.rs` defines `Cmd` (UI → backend) and `Evt` (backend → UI). The UI

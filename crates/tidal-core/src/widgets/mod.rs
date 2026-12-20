@@ -2,6 +2,8 @@
 //! own small state. `App` draws the mini bar on top of whichever page is showing; a page draws the
 //! widgets it owns (e.g. `select`) itself.
 
+pub mod card;
+pub mod cardgrid;
 pub mod minibar;
 pub mod select;
 pub mod tracklist;

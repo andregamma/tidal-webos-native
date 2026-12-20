@@ -3,10 +3,11 @@ use crate::anim::Smooth;
 use crate::draw::DrawList;
 use crate::geom::Rect;
 use crate::input::Key;
-use crate::model::{Card, CollectionPreview, Shelf};
+use crate::model::{ArtistPreview, Card, CollectionPreview, Shelf};
 use crate::screens::sidebar::COLLAPSED_W;
 use crate::text::fit_text;
-use crate::{ui, Cx, H, W};
+use crate::widgets::card;
+use crate::{Cx, H, W};
 
 const LEFT: f32 = 168.0;
 const TOP: f32 = 190.0;
@@ -88,9 +89,12 @@ impl HomeScreen {
                 if let Some(p) = CollectionPreview::from_card(card) {
                     return Action::OpenCollection(p);
                 }
+                if let Some(p) = ArtistPreview::from_card(card) {
+                    return Action::OpenArtist(p);
+                }
                 return match &card.play {
                     Some(t) => Action::Play(t.clone()),
-                    None => Action::Toast("Artist pages open in a later milestone".into()),
+                    None => Action::None,
                 };
             }
             Key::Back => return Action::FocusSidebar,
@@ -169,16 +173,7 @@ impl HomeScreen {
                 if x > W || x + CARD < COLLAPSED_W {
                     continue;
                 }
-                let f = s.focus[ci].value;
-                let base = Rect::new(x, y0, CARD, CARD);
-                if f > 0.01 && content_focused {
-                    out.rect(base.scaled(1.0 + 0.07 * f).inset(-5.0), t.accent.mul_alpha(f), t.card_radius + 8.0);
-                }
-                ui::cover(out, cx, base.scaled(1.0 + 0.05 * f), card.art_seed, card.art.as_deref(), 320, t.card_radius);
-                let title = fit_text(cx.m, &card.title, 26.0, CARD);
-                out.text(x, y0 + CARD + 18.0, 26.0, t.text, &title);
-                let sub = fit_text(cx.m, &card.subtitle, 22.0, CARD);
-                out.text(x, y0 + CARD + 58.0, 22.0, t.text_dim, &sub);
+                card::draw(out, cx, Rect::new(x, y0, CARD, CARD), card, s.focus[ci].value, content_focused);
             }
         }
         out.clip(None);
@@ -202,6 +197,7 @@ mod tests {
                     art: None,
                     play: Some(track.clone()),
                     open: None,
+                    artist: None,
                 })
                 .collect(),
         }
