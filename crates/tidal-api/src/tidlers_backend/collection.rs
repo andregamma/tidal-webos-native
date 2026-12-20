@@ -74,7 +74,7 @@ async fn album(client: &TidalClient, id: u64) -> Result<Collection, String> {
         let got = page.items.len();
         total = Some(page.total_number_of_items.max(0) as u64);
         c.tracks.extend(page.items.iter().map(|e| map::map_track(&e.item)));
-        if got < PAGE as usize {
+        if is_last_page(offset, got, total) {
             break;
         }
         offset += PAGE;
@@ -125,7 +125,7 @@ async fn playlist(client: &TidalClient, uuid: String) -> Result<Collection, Stri
             PlaylistMedia::Track(t) => Some(map::map_track(t)),
             PlaylistMedia::Video(_) => None,
         }));
-        if got < PAGE as usize {
+        if is_last_page(offset, got, total) {
             break;
         }
         offset += PAGE;
@@ -165,12 +165,19 @@ async fn mix_tracks(client: &TidalClient, id: &str) -> (Collection, Option<u64>,
         let got = page.items.len();
         total = Some(page.total_number_of_items as u64);
         c.tracks.extend(page.items.iter().map(map::map_track));
-        if got < PAGE as usize {
+        if is_last_page(offset, got, total) {
             break;
         }
         offset += PAGE;
     }
     (c, total, error)
+}
+
+/// Whether the page at `offset` holding `got` items was the last one. A short page ends the list,
+/// and so does reaching the service's own total: the mix endpoint ignores `offset` and would hand
+/// back the same full page forever.
+fn is_last_page(offset: u32, got: usize, total: Option<u64>) -> bool {
+    got < PAGE as usize || total.is_some_and(|t| u64::from(offset) + got as u64 >= t)
 }
 
 /// Fill the meta line and decide whether a failure still leaves a usable page.
@@ -248,6 +255,16 @@ fn cover_url(raw: &str) -> Option<String> {
 mod tests {
     use super::*;
     use tidal_core::model::Track;
+
+    #[test]
+    fn paging_stops_at_a_short_page_or_at_the_total() {
+        assert!(is_last_page(0, 40, Some(40)));
+        assert!(!is_last_page(0, 100, Some(250)));
+        assert!(is_last_page(200, 50, Some(250)));
+        // A full page that already reaches the total: a mix of exactly 100 asks no second page.
+        assert!(is_last_page(0, 100, Some(100)));
+        assert!(!is_last_page(0, 100, None));
+    }
 
     #[test]
     fn album_meta_has_year_count_and_duration() {
