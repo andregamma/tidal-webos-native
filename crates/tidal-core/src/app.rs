@@ -305,6 +305,15 @@ impl App {
         self.focus = Focus::Content;
     }
 
+    /// The sidebar entry a page belongs to: a stacked page belongs to the one under the stack.
+    fn section(&self) -> Route {
+        if is_stacked(self.route) {
+            self.base
+        } else {
+            self.route
+        }
+    }
+
     /// Back from a stacked page: the one below, or the sidebar page under the stack.
     fn pop_page(&mut self) {
         self.pages.pop();
@@ -441,9 +450,7 @@ impl App {
         self.fade.snap(0.0);
         self.fade.set(1.0);
         match route {
-            Route::Home => self.sidebar.select(0),
-            Route::Liked => self.sidebar.select(1),
-            Route::Settings => self.sidebar.select(SETTINGS),
+            Route::Home | Route::Liked | Route::Settings => self.sidebar.select(sidebar_index(route)),
             _ => {}
         }
     }
@@ -585,9 +592,19 @@ impl App {
                             1 => Route::Liked,
                             _ => Route::Settings,
                         };
-                        if r != self.route {
+                        // Right on the entry the page belongs to only closes the sidebar: on an
+                        // artist or album page opened from Home it must not drop back to Home. OK
+                        // on that entry, or any key on another one, goes to that page.
+                        let stay = r == self.section() && (k == Key::Right || r == self.route);
+                        if !stay {
                             self.goto(r);
                         }
+                        self.focus = Focus::Content;
+                    }
+                    // On a stacked page Back just closes the sidebar: the page is still there to go
+                    // back from. On a sidebar page there is nothing under it but leaving the app.
+                    Key::Back if is_stacked(self.route) => {
+                        self.sidebar.select(sidebar_index(self.base));
                         self.focus = Focus::Content;
                     }
                     Key::Back => self.open_exit_dialog(),
@@ -796,6 +813,15 @@ impl App {
 
 /// `HI_RES_LOSSLESS` is the tier this app exists for: anything else is "not HiRes".
 /// Routes that live on the page stack (as opposed to the sidebar pages and full-screen routes).
+/// The sidebar entry of a sidebar page (Home for anything else).
+fn sidebar_index(route: Route) -> usize {
+    match route {
+        Route::Liked => 1,
+        Route::Settings => SETTINGS,
+        _ => 0,
+    }
+}
+
 fn is_stacked(route: Route) -> bool {
     matches!(route, Route::Collection | Route::Artist)
 }
@@ -1314,6 +1340,36 @@ mod tests {
         assert!(texts(&app).iter().any(|s| s == "Record"), "the artist page is as it was left");
         press(&mut app, Key::Back);
         assert_eq!(app.route(), Route::Home);
+    }
+
+    /// Home with one artist card (id 5), its page opened and loaded with one album (9).
+    fn artist_page_app() -> (App, BackendSide) {
+        let (app_side, be) = channel_pair();
+        let mut app = App::new(app_side, Theme::default(), Start::Home);
+        let artist_card = Card { title: "Band".into(), art_seed: 5, artist: Some(5), ..Card::default() };
+        be.tx.send(Evt::Home(vec![Shelf { title: "S".into(), cards: vec![artist_card] }])).unwrap();
+        settle(&mut app);
+        press(&mut app, Key::Ok);
+        let album = Card { title: "Record".into(), open: Some(CollectionRef::Album(9)), ..Card::default() };
+        be.tx.send(Evt::Artist(5, crate::model::Artist { name: "Band".into(), albums: vec![album], ..Default::default() })).unwrap();
+        settle(&mut app);
+        (app, be)
+    }
+
+    #[test]
+    fn leaving_the_sidebar_returns_to_the_stacked_page() {
+        let (mut app, _be) = artist_page_app();
+        for leave in [Key::Right, Key::Back] {
+            press(&mut app, Key::Left); // sidebar, on Home: the page belongs to it
+            press(&mut app, leave);
+            assert_eq!(app.route(), Route::Artist, "{leave:?} left the artist page");
+            assert_eq!(app.pages.len(), 1);
+        }
+        // OK on Home, though, goes Home.
+        press(&mut app, Key::Left);
+        press(&mut app, Key::Ok);
+        assert_eq!(app.route(), Route::Home);
+        assert!(app.pages.is_empty());
     }
 
     #[test]
