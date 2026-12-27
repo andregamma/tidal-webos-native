@@ -18,7 +18,7 @@ SDL2 and OpenGL ES 2.0, with no browser engine in the middle.
 
 - **Sign-in** with a QR code; the session is kept between restarts.
 - **Home and Liked songs** from your own account.
-- **Album, playlist and mix pages** that keep playing track after track.
+- **Album, playlist and mix pages**.
 - **Artist pages** with popular tracks, releases, biography and artist radio.
 - **Player** with seek, lyrics and the real stream quality (e.g. `FLAC · 24-bit / 96 kHz`).
 - **Mini player** on every main screen.
