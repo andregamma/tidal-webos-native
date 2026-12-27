@@ -4,6 +4,10 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
+    tags: ["v*"]
+
+permissions:
+  contents: read
 
 jobs:
   build:
@@ -11,6 +15,16 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+
+      # A release must carry the version the TV will show: fail before the long build.
+      - name: Check the tag against appinfo.json
+        if: github.ref_type == 'tag'
+        run: |
+          version=$(jq -r .version packaging/appinfo.json)
+          if [ "$GITHUB_REF_NAME" != "v$version" ]; then
+            echo "::error::tag $GITHUB_REF_NAME does not match packaging/appinfo.json ($version)"
+            exit 1
+          fi
 
       - name: Build tools
         run: sudo apt-get update && sudo apt-get install -y cmake ninja-build python3 libclang-dev
@@ -44,3 +58,23 @@ jobs:
         with:
           name: tidal-webos-ipk
           path: dist/*.ipk
+          if-no-files-found: error
+
+  release:
+    name: GitHub release
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: tidal-webos-ipk
+          path: dist
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: gh release create "$GITHUB_REF_NAME" dist/tidal-webos.ipk --verify-tag --title "$GITHUB_REF_NAME" --generate-notes

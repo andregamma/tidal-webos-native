@@ -27,8 +27,10 @@ cross-compiles and links for `armv7-unknown-linux-gnueabi` (see "Build status").
   holds the app id (`dev.tidalwebos.app`; change it) and metadata.
 
 ## Get an .ipk
-**GitHub Actions** (works from Windows): push the repo, open *Actions -> webOS build -> Run workflow*,
-download the `tidal-webos-ipk` artifact. It contains the real Tidal backend (`tidlers`); the TLS/C
+**Release** (simplest): download `tidal-webos.ipk` from the
+[latest release](https://github.com/andregamma/tidal-webos-native/releases/latest).
+**GitHub Actions** (a build of any commit on `main`): open a run of *Actions -> webOS build* and download the
+`tidal-webos-ipk` artifact (needs a GitHub login). It contains the real Tidal backend (`tidlers`); the TLS/C
 dependencies (`aws-lc`) are the risky part of the cross-build.
 **Locally** (Linux x86_64 or arm64 with cmake, ninja, python3, Rust + the `armv7-unknown-linux-gnueabi` target):
 ```
@@ -36,6 +38,16 @@ ci/setup-ndk.sh                       # once
 ci/webos-build.sh                     # -> dist/tidal-webos.ipk
 # without rustup's prebuilt std: BUILD_STD=1 (nightly features via RUSTC_BOOTSTRAP, needs rust-src)
 ```
+
+## Publish a release
+1. Set `version` in `packaging/appinfo.json` and get it into `main`.
+2. Tag that commit with the same version and push the tag:
+   ```
+   git tag v0.4.0
+   git push origin v0.4.0
+   ```
+The *webOS build* workflow then builds the `.ipk` and publishes it as a GitHub release with generated notes.
+It fails early when the tag and `appinfo.json` disagree.
 
 ## Install (LG Developer Mode)
 1. TV: install *Developer Mode* from the LG Content Store, sign in with a LG developer account, turn
@@ -47,7 +59,10 @@ ci/webos-build.sh                     # -> dist/tidal-webos.ipk
    ares-install --device tv dist/tidal-webos.ipk
    ares-launch  --device tv dev.tidalwebos.app
    ```
-   (or the webOS Dev Manager / VS Code extension: same steps in a GUI.)
+   Or, in a GUI, with [webOS Dev Manager](https://github.com/webosbrew/dev-manager-desktop): add the TV with
+   *Use Developer Mode* (IP address + the passphrase from the Developer Mode app), then *Apps -> Install* and
+   choose the `.ipk`. If the TV cannot be added, check that *Key Server* is on (it turns off when the TV
+   restarts) and that both are on the same network.
 
 ## First run on the TV: what to look at
 * The app starts with the **HUD on** (fps, draw calls, `key <scancode>`); the **red button** toggles it.
