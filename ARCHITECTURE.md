@@ -9,7 +9,7 @@
             │          renderer.render(&DrawList)  ─► GLES2 ─► swap     │              │
             └───────────────┬───────────────────────────────────────────┼──────────────┘
                             │                                           │ mpsc
-                  tidal-core │  App ─ Home/Liked/Collection/Player       │ Cmd ▲ ▼ Evt
+                  tidal-core │  App ─ Home/Search/Liked/Collection/Player│ Cmd ▲ ▼ Evt
                   (no GL,   │  Focus · Smooth anims · DrawList          │
                    no I/O)  └───────────────────────────────────────────┼──────────────┐
                                                                          │ tidal-api    │
@@ -92,6 +92,23 @@ tracks than asked for (the service drops unavailable ones), so a short batch is 
 the service's total or an empty batch is. A batch that fails keeps what is loaded, toasts, and is
 asked again on the next key press. A queue started from a page holds the rows loaded at that moment.
 
+### Search
+`screens/search.rs` (a sidebar page) has an on-screen keyboard (`widgets/keyboard.rs`) and the quick
+answer: the service's five best hits plus "See all results". It searches 0.4 s after the last key, from
+two characters on, and keeps **one search out at a time**: the backend runs commands one by one, so
+queued stale searches would delay everything else, Play included. Text typed meanwhile is searched when
+the answer arrives. `Evt::Search` carries its query, and an answer nobody waits for is dropped.
+
+One call brings the mixed top hits and the first batch of every kind, so "See all results" opens
+`screens/search_results.rs` (a stacked page, `Route::SearchResults`) with no request. Its tabs are Top
+results, Profiles (artists only), Tracks, Albums and Playlists, empty ones hidden; there is no Videos tab
+because the app cannot play them. Later batches use `paging::Paging` and `Cmd::SearchMore`, up to the
+service's limit of 300 per kind.
+
+A physical keyboard types only while `App::wants_text()`: `tidal-sdl` then sends `Key::Char`/`Key::Erase`
+instead of the remote shortcuts. SDL text input is left off on the TV, so the system's keyboard never
+opens over the app's own.
+
 ## 4. Rendering
 * Logical canvas is 1920×1080; `Renderer::set_drawable_size` scales it
   (letterboxed). Rendering at 3840×2160 only changes the framebuffer and glyph
@@ -109,11 +126,11 @@ texture cache trimmed to 32 entries to keep the extra memory bounded.
 
 ## 5. Service seam
 Protocol (M1, plus collections and artists): `Cmd::{Boot, StartLogin, StartLoginFallback,
-CancelLogin, Logout, LoadHome, LoadLiked{offset}, LoadCollection, LoadCollectionTracks, LoadArtist, LoadLyrics, LoadAccount,
+CancelLogin, Logout, LoadHome, LoadLiked{offset}, LoadCollection, LoadCollectionTracks, LoadArtist, Search, SearchMore, LoadLyrics, LoadAccount,
 SetLocale, SetQuality, Play}`, `Evt::{LoginRequired, PkceLogin, FallbackOffered, LoginCancelled,
 LoginCode, LoggedIn{max_quality}, LoginFailed, Home, Liked, LikedFailed, Collection, CollectionFailed,
 CollectionTracks, CollectionTracksFailed, Artist,
-ArtistFailed, Account, Lyrics, Error}`.
+ArtistFailed, Search, SearchFailed, SearchMore, SearchMoreFailed, Account, Lyrics, Error}`.
 `tidal-api::tidlers_backend` adapts the `tidlers` crate (async, own tokio runtime) to this protocol.
 
 `services.rs` defines `Cmd` (UI → backend) and `Evt` (backend → UI). The UI
