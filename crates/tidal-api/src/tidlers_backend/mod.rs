@@ -18,6 +18,7 @@ mod collection;
 mod home;
 mod map;
 mod relay;
+mod search;
 
 use crate::db8;
 use crate::diag;
@@ -35,7 +36,7 @@ use std::{
     time::{Duration, Instant},
 };
 use tidal_core::i18n;
-use tidal_core::model::{Account, CollectionRef, TrackPage};
+use tidal_core::model::{Account, CollectionRef, SearchKind, TrackPage};
 use tidal_core::quality::Quality;
 use tidal_core::services::{BackendSide, Cmd, Evt, PlayerCmd, StreamSource, StreamSpec};
 use tidlers::{
@@ -526,6 +527,8 @@ impl Backend {
             Cmd::LoadCollection(r) => self.load_collection(r, send),
             Cmd::LoadCollectionTracks { r, offset } => self.load_collection_tracks(r, offset, send),
             Cmd::LoadArtist(id) => self.load_artist(id, send),
+            Cmd::Search(query) => self.search(query, send),
+            Cmd::SearchMore { query, kind, offset } => self.search_more(query, kind, offset, send),
             Cmd::LoadLyrics(id) => self.load_lyrics(id, send),
             Cmd::LoadAccount => self.load_account(send),
             Cmd::SetLocale(code) => self.set_locale(&code, send),
@@ -1046,6 +1049,49 @@ impl Backend {
         }
     }
 
+    /// Every search is answered, failed ones too: the page has one out at a time and waits for it.
+    /// The error's text is only logged, because it carries the whole request URL.
+    fn search(&mut self, query: String, send: &dyn Fn(Evt)) {
+        let ready = self.ensure_ready(send);
+        let answer = match self.client.as_ref().filter(|_| ready) {
+            Some(client) => self.rt.block_on(search::fetch(client, &query)),
+            None => Err("not signed in".into()),
+        };
+        match answer {
+            Ok(r) => {
+                diag::log(&format!(
+                    "search: {} top, {} artists, {} tracks, {} albums, {} playlists",
+                    r.top.len(),
+                    r.artists.len(),
+                    r.tracks.len(),
+                    r.albums.len(),
+                    r.playlists.len()
+                ));
+                send(Evt::Search(r));
+            }
+            Err(e) => {
+                diag::log(&format!("search failed: {e}"));
+                send(Evt::SearchFailed { query, message: "The search did not work. Check the connection.".into() });
+            }
+        }
+    }
+
+    /// A later batch of one tab of the results page, as it is scrolled.
+    fn search_more(&mut self, query: String, kind: SearchKind, offset: u32, send: &dyn Fn(Evt)) {
+        let ready = self.ensure_ready(send);
+        let answer = match self.client.as_ref().filter(|_| ready) {
+            Some(client) => self.rt.block_on(search::more(client, &query, kind, offset)),
+            None => Err("not signed in".into()),
+        };
+        match answer {
+            Ok(batch) => send(Evt::SearchMore(query, batch)),
+            Err(e) => {
+                diag::log(&format!("search: {kind:?} at {offset} failed: {e}"));
+                send(Evt::SearchMoreFailed { query, kind, offset, message: "Could not load more results".into() });
+            }
+        }
+    }
+
     fn load_home(&mut self, send: &dyn Fn(Evt)) {
         if !self.ensure_ready(send) {
             return;
@@ -1229,6 +1275,13 @@ mod tests {
         let out = std::cell::RefCell::new(Vec::new());
         b.handle(cmd, &|e| out.borrow_mut().push(e));
         out.into_inner()
+    }
+
+    #[test]
+    fn a_search_is_answered_even_when_signed_out() {
+        let mut b = Backend::new(vec![tmp("search").join("s.json")]);
+        let evts = collect(&mut b, Cmd::Search("daft".into()));
+        assert!(evts.iter().any(|e| matches!(e, Evt::SearchFailed { query, .. } if query == "daft")), "{evts:?}");
     }
 
     #[test]

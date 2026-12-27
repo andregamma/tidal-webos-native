@@ -224,3 +224,79 @@ pub struct ArtistAbout {
     /// Official links: (site name, URL).
     pub links: Vec<(String, String)>,
 }
+
+/// The kinds of result a search lists (each is a tab of the results page).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SearchKind {
+    Artists,
+    Tracks,
+    Albums,
+    Playlists,
+}
+
+/// The answer to a search.
+#[derive(Clone, Debug, Default)]
+pub struct SearchResults {
+    pub query: String,
+    /// The service's best hits, of any kind, in its order. The subtitle names the kind.
+    pub top: Vec<Card>,
+    pub artists: Vec<Card>,
+    pub tracks: Vec<Track>,
+    pub albums: Vec<Card>,
+    pub playlists: Vec<Card>,
+    /// Where the second batch of each kind starts; a kind that is complete is not listed.
+    pub next: Vec<(SearchKind, u32)>,
+}
+
+impl SearchResults {
+    pub fn is_empty(&self) -> bool {
+        self.top.is_empty()
+            && self.artists.is_empty()
+            && self.tracks.is_empty()
+            && self.albums.is_empty()
+            && self.playlists.is_empty()
+    }
+
+    /// The cards of a kind; none for tracks, which are rows.
+    pub fn cards_of(&self, kind: SearchKind) -> &[Card] {
+        match kind {
+            SearchKind::Artists => &self.artists,
+            SearchKind::Albums => &self.albums,
+            SearchKind::Playlists => &self.playlists,
+            SearchKind::Tracks => &[],
+        }
+    }
+
+    pub fn len_of(&self, kind: SearchKind) -> usize {
+        match kind {
+            SearchKind::Tracks => self.tracks.len(),
+            _ => self.cards_of(kind).len(),
+        }
+    }
+
+    pub fn next_of(&self, kind: SearchKind) -> Option<u32> {
+        self.next.iter().find(|(k, _)| *k == kind).map(|(_, offset)| *offset)
+    }
+
+    /// Append a later batch to its kind.
+    pub fn extend(&mut self, b: SearchBatch) {
+        match b.kind {
+            SearchKind::Tracks => self.tracks.extend(b.tracks),
+            SearchKind::Artists => self.artists.extend(b.cards),
+            SearchKind::Albums => self.albums.extend(b.cards),
+            SearchKind::Playlists => self.playlists.extend(b.cards),
+        }
+    }
+}
+
+/// One later batch of a kind of result: `tracks` for tracks, `cards` for the others.
+#[derive(Clone, Debug)]
+pub struct SearchBatch {
+    pub kind: SearchKind,
+    /// The service offset this batch was asked for.
+    pub offset: u32,
+    pub tracks: Vec<Track>,
+    pub cards: Vec<Card>,
+    /// Service offset of the next batch, `None` at the end.
+    pub next: Option<u32>,
+}

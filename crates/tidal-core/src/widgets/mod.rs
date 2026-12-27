@@ -4,6 +4,8 @@
 
 pub mod card;
 pub mod cardgrid;
+pub mod hitrow;
+pub mod keyboard;
 pub mod minibar;
 pub mod select;
 pub mod tracklist;

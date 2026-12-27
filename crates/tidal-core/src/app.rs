@@ -9,8 +9,8 @@ use crate::model::{ArtistPreview, CollectionPreview, CollectionRef, Track};
 use crate::queue::Queue;
 use crate::screens::{
     artist::ArtistScreen, collection::CollectionScreen, home::HomeScreen, liked::LikedScreen, login::LoginScreen,
-    player::PlayerScreen, settings::SettingsScreen,
-    sidebar::{Sidebar, NOW_PLAYING, SETTINGS}, Action,
+    player::PlayerScreen, search::SearchScreen, search_results::SearchResultsScreen, settings::SettingsScreen,
+    sidebar::{self, Sidebar, NOW_PLAYING}, Action,
 };
 use crate::services::{AppSide, Cmd, Evt};
 use crate::text::{fit_text, TextMetrics};
@@ -22,11 +22,14 @@ use crate::{ui, Cx, H, W};
 pub enum Route {
     Login,
     Home,
+    Search,
     Liked,
     /// An album, a playlist or a mix, opened from a card.
     Collection,
     /// An artist's page, opened from a card.
     Artist,
+    /// All the results of a search, opened from the Search page.
+    SearchResults,
     Player,
     Settings,
 }
@@ -45,6 +48,7 @@ enum Focus {
 enum Page {
     Collection(Box<CollectionScreen>),
     Artist(Box<ArtistScreen>),
+    SearchResults(Box<SearchResultsScreen>),
 }
 
 impl Page {
@@ -52,6 +56,7 @@ impl Page {
         match self {
             Page::Collection(_) => Route::Collection,
             Page::Artist(_) => Route::Artist,
+            Page::SearchResults(_) => Route::SearchResults,
         }
     }
 
@@ -59,6 +64,7 @@ impl Page {
         match self {
             Page::Collection(c) => c.on_key(k),
             Page::Artist(a) => a.on_key(k),
+            Page::SearchResults(s) => s.on_key(k),
         }
     }
 
@@ -66,6 +72,7 @@ impl Page {
         match self {
             Page::Collection(c) => c.update(dt),
             Page::Artist(a) => a.update(dt),
+            Page::SearchResults(s) => s.update(dt),
         }
     }
 
@@ -73,6 +80,7 @@ impl Page {
         match self {
             Page::Collection(c) => c.set_bottom_inset(px),
             Page::Artist(a) => a.set_bottom_inset(px),
+            Page::SearchResults(s) => s.set_bottom_inset(px),
         }
     }
 
@@ -80,6 +88,7 @@ impl Page {
         match self {
             Page::Collection(c) => c.view(out, cx, content_focused),
             Page::Artist(a) => a.view(out, cx, content_focused),
+            Page::SearchResults(s) => s.view(out, cx, content_focused),
         }
     }
 }
@@ -104,6 +113,7 @@ struct ExitDialog {
 pub enum Start {
     Login,
     Home,
+    Search,
     Liked,
     Settings,
     /// The empty collection layout (for `--screen=collection`).
@@ -121,10 +131,11 @@ pub struct App {
     sidebar: Sidebar,
     login: LoginScreen,
     home: HomeScreen,
+    search: SearchScreen,
     liked: LikedScreen,
     /// Pages stacked on `base` (albums, playlists, mixes...), the last one on screen. Back pops one.
     pages: Vec<Page>,
-    /// The sidebar page (Home, Liked, Settings) under the stack: where Back from the last page goes.
+    /// The sidebar page (Home, Search, Liked, Settings) under the stack: where Back from the last page goes.
     base: Route,
     /// The list the current track was started from; playback continues through it.
     queue: Option<Queue>,
@@ -160,6 +171,7 @@ impl App {
             sidebar: Sidebar::new(),
             login: LoginScreen::default(),
             home: HomeScreen::default(),
+            search: SearchScreen::default(),
             liked: LikedScreen::default(),
             pages: Vec::new(),
             base: Route::Home,
@@ -185,6 +197,7 @@ impl App {
                 app.send(Cmd::Boot);
             }
             Start::Home => app.enter_main(Route::Home),
+            Start::Search => app.enter_main(Route::Search),
             Start::Liked => app.enter_main(Route::Liked),
             Start::Settings => app.enter_main(Route::Settings),
             Start::Collection => {
@@ -375,6 +388,20 @@ impl App {
         })
     }
 
+    /// Every results page on the stack; each takes only the batches it asked for.
+    fn search_pages(&mut self) -> impl Iterator<Item = &mut SearchResultsScreen> {
+        self.pages.iter_mut().filter_map(|p| match p {
+            Page::SearchResults(s) => Some(s.as_mut()),
+            _ => None,
+        })
+    }
+
+    /// Whether a physical keyboard should type (`Key::Char`, `Key::Erase`) instead of standing in
+    /// for the remote.
+    pub fn wants_text(&self) -> bool {
+        self.route == Route::Search && self.focus == Focus::Content && self.exit_dialog.is_none()
+    }
+
     fn has_track(&self) -> bool {
         self.player.track_id().is_some()
     }
@@ -480,17 +507,14 @@ impl App {
 
     fn goto(&mut self, route: Route) {
         // A sidebar page is a new root: whatever was stacked on the old one is dropped.
-        if matches!(route, Route::Home | Route::Liked | Route::Settings) {
+        if let Some(entry) = sidebar_entry(route) {
             self.pages.clear();
             self.base = route;
+            self.sidebar.select(entry);
         }
         self.route = route;
         self.fade.snap(0.0);
         self.fade.set(1.0);
-        match route {
-            Route::Home | Route::Liked | Route::Settings => self.sidebar.select(sidebar_index(route)),
-            _ => {}
-        }
     }
 
     fn pump_events(&mut self) {
@@ -498,6 +522,7 @@ impl App {
             match evt {
                 Evt::LoginRequired => {
                     self.settings.clear_account();
+                    self.search = SearchScreen::default();
                     self.login.set_checking();
                     self.send(Cmd::StartLogin);
                 }
@@ -562,6 +587,19 @@ impl App {
                         page.set_failed(m.clone());
                     }
                 }
+                Evt::Search(r) => self.search.set_results(r),
+                Evt::SearchFailed { query, message } => self.search.set_failed(query, message),
+                Evt::SearchMore(query, batch) => {
+                    for page in self.search_pages() {
+                        page.add_batch(&query, batch.clone());
+                    }
+                }
+                Evt::SearchMoreFailed { query, kind, offset, message } => {
+                    for page in self.search_pages() {
+                        page.batch_failed(&query, kind, offset);
+                    }
+                    self.toast = Some((message, 4.0));
+                }
                 Evt::Account(account) => self.settings.set_account(account),
                 Evt::Lyrics { track_id, lines, synced } => self.player.set_lyrics(track_id, lines, synced),
                 Evt::StreamInfo(i) => self.player.set_stream_info(i),
@@ -594,9 +632,7 @@ impl App {
             return;
         }
         // Play/pause works on every page that shows the bar (the player screen handles it itself).
-        if k == Key::PlayPause
-            && matches!(self.route, Route::Home | Route::Liked | Route::Settings | Route::Collection | Route::Artist)
-        {
+        if k == Key::PlayPause && !matches!(self.route, Route::Login | Route::Player) {
             self.toggle_playback();
             return;
         }
@@ -637,15 +673,22 @@ impl App {
                     _ => {}
                 }
             }
-            Route::Home | Route::Liked | Route::Settings | Route::Collection | Route::Artist => match self.focus {
+            Route::Home
+            | Route::Search
+            | Route::Liked
+            | Route::Settings
+            | Route::Collection
+            | Route::Artist
+            | Route::SearchResults => match self.focus {
                 Focus::Sidebar => match k {
                     Key::Up => self.sidebar.move_sel(-1),
                     Key::Down => self.sidebar.move_sel(1),
                     Key::Ok | Key::Right if self.sidebar.sel == NOW_PLAYING => self.open_player(),
                     Key::Ok | Key::Right => {
                         let r = match self.sidebar.sel {
-                            0 => Route::Home,
-                            1 => Route::Liked,
+                            sidebar::HOME => Route::Home,
+                            sidebar::SEARCH => Route::Search,
+                            sidebar::LIKED => Route::Liked,
                             _ => Route::Settings,
                         };
                         // Right on the entry the page belongs to only closes the sidebar: on an
@@ -660,7 +703,7 @@ impl App {
                     // On a stacked page Back just closes the sidebar: the page is still there to go
                     // back from. On a sidebar page there is nothing under it but leaving the app.
                     Key::Back if is_stacked(self.route) => {
-                        self.sidebar.select(sidebar_index(self.base));
+                        self.sidebar.select(sidebar_entry(self.base).unwrap_or(sidebar::HOME));
                         self.focus = Focus::Content;
                     }
                     Key::Back => self.open_exit_dialog(),
@@ -669,8 +712,9 @@ impl App {
                 Focus::Content => {
                     let action = match self.route {
                         Route::Home => self.home.on_key(k),
+                        Route::Search => self.search.on_key(k),
                         Route::Settings => self.settings.on_key(k),
-                        Route::Collection | Route::Artist => match self.pages.last_mut() {
+                        Route::Collection | Route::Artist | Route::SearchResults => match self.pages.last_mut() {
                             Some(page) => page.on_key(k),
                             None => Action::None,
                         },
@@ -697,6 +741,9 @@ impl App {
                             self.push_page(Page::Collection(Box::new(page)));
                         }
                         Action::OpenArtist(p) => self.open_artist_page(p),
+                        Action::OpenSearchResults(r) => {
+                            self.push_page(Page::SearchResults(Box::new(SearchResultsScreen::new(*r))));
+                        }
                         Action::Toast(m) => self.toast = Some((m, 3.0)),
                         Action::SetLocale(code) => self.change_locale(code),
                         Action::SetQuality(q) => self.change_quality(q),
@@ -751,8 +798,9 @@ impl App {
         self.player.update(dt);
         match self.route {
             Route::Home => self.home.update(dt),
+            Route::Search => self.search.update(dt),
             Route::Liked => self.liked.update(dt),
-            Route::Collection | Route::Artist => self.update_top_page(dt),
+            Route::Collection | Route::Artist | Route::SearchResults => self.update_top_page(dt),
             Route::Settings => self.settings.update(dt),
             Route::Player | Route::Login => {}
         }
@@ -782,10 +830,22 @@ impl App {
         }
     }
 
-    /// Infinite scroll: the list on screen asks for its next batch when the selection nears the end
+    /// The Search page asks for the typed text. Infinite scroll: the list on screen asks for its next batch when the selection nears the end
     /// of what is loaded.
     fn load_more(&mut self) {
         match self.route {
+            Route::Search => {
+                if let Some(query) = self.search.want_search() {
+                    self.send(Cmd::Search(query));
+                }
+            }
+            Route::SearchResults => {
+                if let Some(Page::SearchResults(s)) = self.pages.last_mut() {
+                    if let Some((query, kind, offset)) = s.want_more() {
+                        self.send(Cmd::SearchMore { query, kind, offset });
+                    }
+                }
+            }
             Route::Liked => {
                 if let Some(offset) = self.liked.want_more() {
                     self.send(Cmd::LoadLiked { offset });
@@ -816,8 +876,9 @@ impl App {
         match self.route {
             Route::Login => self.login.view(out, &cx),
             Route::Home => self.home.view(out, &cx, content_focused),
+            Route::Search => self.search.view(out, &cx, content_focused),
             Route::Liked => self.liked.view(out, &cx, content_focused),
-            Route::Collection | Route::Artist => {
+            Route::Collection | Route::Artist | Route::SearchResults => {
                 if let Some(page) = self.pages.last() {
                     page.view(out, &cx, content_focused);
                 }
@@ -832,14 +893,9 @@ impl App {
             self.minibar.view(out, &cx, &np, self.focus == Focus::Bar);
         }
 
-        if matches!(self.route, Route::Home | Route::Liked | Route::Settings | Route::Collection | Route::Artist) {
-            let current = match self.route {
-                Route::Home => 0,
-                Route::Liked => 1,
-                Route::Settings => SETTINGS,
-                // A collection is not a sidebar entry: the rail shows with nothing selected.
-                _ => usize::MAX,
-            };
+        if !matches!(self.route, Route::Login | Route::Player) {
+            // A stacked page is not a sidebar entry: the rail shows with nothing selected.
+            let current = sidebar_entry(self.route).unwrap_or(usize::MAX);
             self.sidebar.view(out, &cx, current);
         }
 
@@ -884,17 +940,19 @@ impl App {
 
 /// `HI_RES_LOSSLESS` is the tier this app exists for: anything else is "not HiRes".
 /// Routes that live on the page stack (as opposed to the sidebar pages and full-screen routes).
-/// The sidebar entry of a sidebar page (Home for anything else).
-fn sidebar_index(route: Route) -> usize {
+/// The sidebar entry of a sidebar page, `None` for the other routes.
+fn sidebar_entry(route: Route) -> Option<usize> {
     match route {
-        Route::Liked => 1,
-        Route::Settings => SETTINGS,
-        _ => 0,
+        Route::Home => Some(sidebar::HOME),
+        Route::Search => Some(sidebar::SEARCH),
+        Route::Liked => Some(sidebar::LIKED),
+        Route::Settings => Some(sidebar::SETTINGS),
+        _ => None,
     }
 }
 
 fn is_stacked(route: Route) -> bool {
-    matches!(route, Route::Collection | Route::Artist)
+    matches!(route, Route::Collection | Route::Artist | Route::SearchResults)
 }
 
 fn is_hi_res(quality: &str) -> bool {
@@ -1156,6 +1214,7 @@ mod tests {
         assert_eq!(app.focus, Focus::Sidebar);
         press(&mut app, Key::Down);
         press(&mut app, Key::Down);
+        press(&mut app, Key::Down);
         press(&mut app, Key::Ok);
         assert_eq!(app.route(), Route::Player);
         press(&mut app, Key::Back);
@@ -1166,6 +1225,7 @@ mod tests {
     fn sidebar_now_playing_with_nothing_playing_only_toasts() {
         let (mut app, _be, _p) = home_app(&[1]);
         press(&mut app, Key::Left);
+        press(&mut app, Key::Down);
         press(&mut app, Key::Down);
         press(&mut app, Key::Down);
         press(&mut app, Key::Ok);
@@ -1343,7 +1403,7 @@ mod tests {
         match app.pages.last() {
             Some(Page::Collection(c)) => c.showing().map(|r| format!("{r:?}")),
             Some(Page::Artist(a)) => a.showing().map(|id| format!("Artist({id})")),
-            None => None,
+            Some(Page::SearchResults(_)) | None => None,
         }
     }
 
@@ -1381,6 +1441,7 @@ mod tests {
         press(&mut app, Key::Ok);
         push_playlist(&mut app, "p1");
         press(&mut app, Key::Left); // sidebar
+        press(&mut app, Key::Down);
         press(&mut app, Key::Down); // Liked
         press(&mut app, Key::Ok);
         assert_eq!(app.route(), Route::Liked);
@@ -1755,5 +1816,45 @@ mod tests {
         be.tx.send(Evt::LoggedIn { max_quality: None }).unwrap();
         settle(&mut app);
         assert_eq!(app.route(), Route::Home);
+    }
+
+    // ---- search --------------------------------------------------------------------------
+
+    #[test]
+    fn search_opens_from_the_sidebar_and_back_keeps_the_text_and_the_hits() {
+        use crate::model::SearchResults;
+        let (mut app, be, _p) = home_app(&[1]);
+        press(&mut app, Key::Left);
+        assert!(!app.wants_text());
+        press(&mut app, Key::Down);
+        press(&mut app, Key::Ok);
+        assert_eq!(app.route(), Route::Search);
+        assert!(app.wants_text());
+        press(&mut app, Key::Char('d'));
+        press(&mut app, Key::Char('a'));
+        settle(&mut app);
+        let asked = be.rx.try_iter().filter(|c| matches!(c, Cmd::Search(q) if q == "da")).count();
+        assert_eq!(asked, 1);
+
+        let top = vec![Card { title: "Daft Punk".into(), artist: Some(8847), ..Card::default() }];
+        be.tx.send(Evt::Search(SearchResults { query: "da".into(), top, ..SearchResults::default() })).unwrap();
+        settle(&mut app);
+        assert!(texts(&app).contains(&"Daft Punk".to_string()));
+        app.on_key(Key::Char('f'));
+        app.on_key(Key::Erase);
+        app.on_key(Key::Ok); // Enter after typing: the first hit
+        press(&mut app, Key::Down); // the button
+        press(&mut app, Key::Ok);
+        assert_eq!(app.route(), Route::SearchResults);
+        assert!(!app.wants_text());
+        press(&mut app, Key::Down);
+        press(&mut app, Key::Ok);
+        assert_eq!(app.route(), Route::Artist);
+        press(&mut app, Key::Back);
+        assert_eq!(app.route(), Route::SearchResults);
+        press(&mut app, Key::Back);
+        assert_eq!(app.route(), Route::Search);
+        let t = texts(&app);
+        assert!(t.contains(&"da".to_string()) && t.contains(&"Daft Punk".to_string()), "{t:?}");
     }
 }

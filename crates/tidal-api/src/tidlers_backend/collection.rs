@@ -166,14 +166,14 @@ fn minutes(secs: u64) -> String {
 }
 
 /// `2026-05-01` -> `2026`.
-fn year_of(date: &str) -> Option<String> {
+pub(super) fn year_of(date: &str) -> Option<String> {
     let year: String = date.chars().take(4).collect();
     (year.len() == 4 && year.chars().all(|c| c.is_ascii_digit())).then_some(year)
 }
 
 /// A cover as a URL template (`{px}`), which is what `ui::cover` fills in. The service sometimes
 /// hands over a full URL (a playlist's custom image): it is kept as it is.
-fn cover_url(raw: &str) -> Option<String> {
+pub(super) fn cover_url(raw: &str) -> Option<String> {
     let raw = raw.trim();
     if raw.is_empty() {
         return None;
