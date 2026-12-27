@@ -4,10 +4,12 @@ pub mod home;
 pub mod liked;
 pub mod login;
 pub mod player;
+pub mod search;
+pub mod search_results;
 pub mod settings;
 pub mod sidebar;
 
-use crate::model::{ArtistPreview, CollectionPreview, Track};
+use crate::model::{ArtistPreview, Card, CollectionPreview, SearchResults, Track};
 use crate::quality::Quality;
 use crate::services::PlayerCmd;
 
@@ -35,6 +37,8 @@ pub enum Action {
     OpenCollection(CollectionPreview),
     /// Open an artist page.
     OpenArtist(ArtistPreview),
+    /// Open the page with all the results of a search.
+    OpenSearchResults(Box<SearchResults>),
     /// Playback control to forward to the player.
     Transport(PlayerCmd),
     /// The user picked a language (code from `i18n::LANGUAGES`, e.g. `pt-BR`).
@@ -43,4 +47,17 @@ pub enum Action {
     SetQuality(Quality),
     /// Open Settings on the audio-quality field (the player's shortcut).
     OpenQuality,
+}
+
+impl Action {
+    /// What activating a card does: open its page, or play its track.
+    pub fn from_card(card: &Card) -> Action {
+        if let Some(p) = CollectionPreview::from_card(card) {
+            return Action::OpenCollection(p);
+        }
+        if let Some(p) = ArtistPreview::from_card(card) {
+            return Action::OpenArtist(p);
+        }
+        card.play.clone().map_or(Action::None, Action::Play)
+    }
 }

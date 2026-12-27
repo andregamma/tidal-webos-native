@@ -4,7 +4,9 @@
 //! frame. A backend thread (`tidal-api`, on the `tidlers` crate) does the slow
 //! work. The UI never talks to the service itself.
 
-use crate::model::{Account, Artist, Collection, CollectionRef, LyricLine, Shelf, TrackPage};
+use crate::model::{
+    Account, Artist, Collection, CollectionRef, LyricLine, SearchBatch, SearchKind, SearchResults, Shelf, TrackPage,
+};
 use std::sync::mpsc::{channel, Receiver, Sender};
 
 /// Where the audio bytes come from. Produced by a backend, consumed by the player.
@@ -80,6 +82,10 @@ pub enum Cmd {
     LoadCollectionTracks { r: CollectionRef, offset: u32 },
     /// Open an artist: header, top tracks, discography and biography, in one answer.
     LoadArtist(u64),
+    /// Search artists, tracks, albums and playlists: the best hits and the first batch of each kind.
+    Search(String),
+    /// The next batch of one kind of result (`SearchResults::next`, then `SearchBatch::next`).
+    SearchMore { query: String, kind: SearchKind, offset: u32 },
     LoadLyrics(u64),
     /// Name, e-mail and plan of the signed-in account (Settings page).
     LoadAccount,
@@ -132,6 +138,13 @@ pub enum Evt {
     Artist(u64, Artist),
     /// The artist could not be loaded; the page shows this instead of a skeleton.
     ArtistFailed(u64, String),
+    /// Answer to `Cmd::Search` (it carries its query).
+    Search(SearchResults),
+    SearchFailed { query: String, message: String },
+    /// A later batch of one kind of result for this query (`Cmd::SearchMore`).
+    SearchMore(String, SearchBatch),
+    /// That batch could not be loaded: the page keeps what it has.
+    SearchMoreFailed { query: String, kind: SearchKind, offset: u32, message: String },
     Account(Account),
     /// `synced = false` means plain text without usable timestamps.
     Lyrics { track_id: u64, lines: Vec<LyricLine>, synced: bool },

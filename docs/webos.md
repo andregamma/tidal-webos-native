@@ -129,9 +129,10 @@ same exposure as the 0600 file on the desktop.
    On the sidebar, Back opens the app's own "Fechar o aplicativo?" question; Back there cancels it.
    The HUD also shows `slow <phase> <ms>`: the slowest phase (`input`, `update`, `draw`, `gl`, `swap`,
    `other`) of the worst frame of the last second.
-3. **No sound**: look for `audio: using driver ...` in the log; set `SDL_AUDIODRIVER` if SDL picked the wrong one.
-4. **Out of memory** on long lossless tracks (the stream is held in RAM; `requiredMemory` in appinfo is a guess).
-5. **`tidlers` / TLS**: `aws-lc` or glibc-2.12 symbol problems (more shims like `getauxval` may be needed),
+3. **Search keyboard**: the app draws its own and has only been used on the desktop. The TV's system keyboard is not used.
+4. **No sound**: look for `audio: using driver ...` in the log; set `SDL_AUDIODRIVER` if SDL picked the wrong one.
+5. **Out of memory** on long lossless tracks (the stream is held in RAM; `requiredMemory` in appinfo is a guess).
+6. **`tidlers` / TLS**: `aws-lc` or glibc-2.12 symbol problems (more shims like `getauxval` may be needed),
    or runtime TLS/certificate paths on the TV.
 
 ## Build status (verified in the build sandbox, x86_64 Linux, Rust 1.91 + `-Z build-std`)

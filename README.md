@@ -18,6 +18,7 @@ SDL2 and OpenGL ES 2.0, with no browser engine in the middle.
 
 - **Sign-in** with a QR code; the session is kept between restarts.
 - **Home and Liked songs** from your own account.
+- **Search** for artists, tracks, albums and playlists, with quick results as you type.
 - **Album, playlist and mix pages**.
 - **Artist pages** with popular tracks, releases, biography and artist radio.
 - **Player** with seek, lyrics and the real stream quality (e.g. `FLAC · 24-bit / 96 kHz`).
@@ -52,6 +53,9 @@ No credentials are needed. To use your own TIDAL client, see [Authentication](do
 | B | Restart the track (in the player) |
 | Q (green button on the remote) | Audio quality |
 | F3 (red button on the remote) | Show or hide the performance overlay |
+
+On the Search page the keyboard types text instead: the letter keys, Space and Backspace edit the
+search, Enter goes to the results and Esc is Back.
 
 ## Install on a TV
 
@@ -105,7 +109,7 @@ The app runs on a real TV (LG C4). Performance and most remote buttons are not m
 
 **Planned**
 
-- [ ] Search
+- [ ] Videos (including their search tab)
 - [ ] Add to queue, and next/previous track
 - [ ] Change the quality without leaving the player
 - [ ] Translations from the service's own language files

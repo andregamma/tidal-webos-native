@@ -5,6 +5,7 @@
 //! stay untouched. Keyboard emulates the remote:
 //!   arrows = D-pad, Enter = OK, Esc/Backspace = Back, Space/P = Play/Pause,
 //!   N/B = Next/Prev, Q = audio quality (green on the remote), F3 = fps HUD.
+//! On the Search page the keyboard types instead; arrows, Enter and Esc stay the remote.
 
 use std::{
     env,
@@ -134,6 +135,7 @@ fn parse_args() -> Opts {
             "--screen" => {
                 o.start = match v {
                     "home" => Start::Home,
+                    "search" => Start::Search,
                     "liked" => Start::Liked,
                     "settings" => Start::Settings,
                     "collection" => Start::Collection,
@@ -158,7 +160,7 @@ fn parse_args() -> Opts {
             "--duration" => o.duration = v.parse().unwrap_or(600.0),
             "--help" | "-h" => {
                 println!(
-                    "tidal-webos [--screen=login|home|liked|settings|collection|artist] [--artist=ID] [--size=WxH] [--play-url=URL --mime=audio/flac] [--theme=path] [--hud] [--no-vsync]\n        \
+                    "tidal-webos [--screen=login|home|search|liked|settings|collection|artist] [--artist=ID] [--size=WxH] [--play-url=URL --mime=audio/flac] [--theme=path] [--hud] [--no-vsync]\n        \
                      [--screenshot=out.png [--frames=N] [--keys=down,right,ok,...]]"
                 );
                 std::process::exit(0);
@@ -188,6 +190,16 @@ fn map_key(k: Keycode) -> Option<Key> {
         Keycode::AudioStop => Key::Back,
         _ => return None,
     })
+}
+
+/// Keys that keep their remote meaning while the keyboard types (the Search page). The others
+/// arrive as text (`Event::TextInput`).
+fn map_typing_key(k: Keycode) -> Option<Key> {
+    match k {
+        Keycode::Backspace => Some(Key::Erase),
+        Keycode::Space | Keycode::P | Keycode::N | Keycode::B | Keycode::Q => None,
+        _ => map_key(k),
+    }
 }
 
 fn mtime(p: &Path) -> Option<SystemTime> {
@@ -328,6 +340,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut list = DrawList::new();
     let loader = tidal_img::Loader::new(2);
     let mut events = sdl.event_pump()?;
+    // SDL turns text input on by itself where there is a physical keyboard. On the TV it stays off
+    // (it would open the system's keyboard over the app's own), so there keys are always the remote.
+    let text_input = video.text_input();
 
     // On the TV the HUD (fps + last key code) starts on; the red button toggles it.
     let mut hud = opts.hud || on_tv;
@@ -345,6 +360,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     'main: loop {
         let t_input = Instant::now();
         let mut keys: Vec<Key> = Vec::new();
+        let typing = app.wants_text() && text_input.is_active();
         for e in events.poll_iter() {
             match e {
                 // webOS has no window to close: the remote's Back (the platform's close
@@ -366,13 +382,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
                 Event::KeyDown { keycode: Some(Keycode::F3), repeat: false, .. } => hud = !hud,
                 Event::KeyDown { keycode: Some(k), repeat, .. } => {
-                    if let Some(key) = map_key(k) {
+                    if let Some(key) = if typing { map_typing_key(k) } else { map_key(k) } {
                         // Auto-repeat helps scrolling but is harmful for Back/OK/Play.
-                        let repeatable = matches!(key, Key::Up | Key::Down | Key::Left | Key::Right);
+                        let repeatable = matches!(key, Key::Up | Key::Down | Key::Left | Key::Right | Key::Erase);
                         if !repeat || repeatable {
                             keys.push(key);
                         }
                     }
+                }
+                Event::TextInput { text, .. } if typing => {
+                    keys.extend(text.chars().filter(|c| !c.is_control()).map(Key::Char));
                 }
                 _ => {}
             }

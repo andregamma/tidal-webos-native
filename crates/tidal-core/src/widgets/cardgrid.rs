@@ -47,6 +47,12 @@ impl CardGrid {
         self.retarget(true);
     }
 
+    /// More cells were added at the end (the next batch): the selection and the scroll stay.
+    pub fn grow(&mut self, len: usize) {
+        self.len = len.max(self.len);
+        self.focus.resize(self.len, Smooth::new(0.0));
+    }
+
     pub fn len(&self) -> usize {
         self.len
     }
@@ -213,6 +219,17 @@ mod tests {
         assert!(g.visible(sel));
         assert!(g.cell(sel).bottom() <= H, "the selected artwork is fully on screen");
         assert!(!g.visible(0), "the first row has left");
+    }
+
+    #[test]
+    fn growing_keeps_the_selection() {
+        let mut g = grid(8);
+        g.down();
+        g.right();
+        g.grow(12);
+        assert_eq!((g.len(), g.selected()), (12, 5));
+        assert!(g.down());
+        assert_eq!(g.selected(), 9);
     }
 
     #[test]

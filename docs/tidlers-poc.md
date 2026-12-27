@@ -22,6 +22,8 @@ Code: `crates/tidal-api/src/tidlers_backend/` (`mod.rs` adapter, `map.rs` pure m
 | `LoadHome` | Raw `/home/feed/static` (see `home.rs`) → horizontal lists → shelves. Album/playlist/mix cards carry a `CollectionRef`, artist cards an artist id. |
 | `LoadCollection` | Album: `get_album` (header and the artist "Go to artist" opens, not fatal) + `get_album_items`. Playlist: `get_playlist` + `get_playlist_items(INDEX, ASC)`. Mix: `get_mix_info` (header, not fatal) + `get_mix_tracks`. Header and the first batch of 100 concurrently; `LoadCollectionTracks` fetches each later batch as the page scrolls (no cap). |
 | `LoadArtist` | Concurrently: `get_artist` (header, required), `get_artist_tracks(20)`, `get_artist_albums_filtered` × `ALBUMS`/`EPSANDSINGLES`/`COMPILATIONS` (pages of 100, up to 300 each, editions collapsed) and the v2 `get_artist_profile` (followers, links, biography); `get_artist_bio` (v1) only when v2 has no biography. Any section but the header may fail and is left empty. |
+| `Search` | `search` with artists, tracks, albums and playlists, 50 of each: the mixed `topHits` and the first batch of every tab in one call (see `search.rs`). |
+| `SearchMore` | The same call for one kind from `offset`. |
 | `LoadLyrics` | `get_track_lyrics` → `subtitles` (LRC) else `lyrics` → LRC parser. Timestamps ⇒ synced; otherwise "unsynced" mode (static text, Up/Down scroll). No lyrics / error ⇒ empty list. |
 | `Logout` | Delete session file. |
 
@@ -120,3 +122,13 @@ Findings of the artist spike (real service, not re-checked on every run):
   the same text (with `[wimpLink]` markup) and simply omits it when there is none.
 * v2 `relationships/tracks` is not in popularity order, so top tracks stay on v1 `toptracks`.
 * Not tested: the device-code token against OpenAPI v2 (the backend falls back to v1).
+
+Findings of the search spike (real service, PKCE session, country BR, 2026-12-27):
+
+* `topHits` holds up to 100 mixed hits whatever the `limit`, typed only by a `type` string (`ARTISTS`,
+  `TRACKS`, `ALBUMS`, `PLAYLISTS`); each `value` is the crate's own hit struct **without `artifactType`**,
+  which that struct requires: the backend fills it in before parsing.
+* `offset + limit` above 300 is a 400.
+* `totalNumberOfItems` was 0 for albums, artists and playlists asked for alone, with items present.
+* Accents do not matter much: `coracao` and `coração` find largely the same things.
+* A call took 0.3 to 1.2 s.

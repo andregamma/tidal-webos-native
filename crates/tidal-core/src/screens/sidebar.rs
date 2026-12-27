@@ -25,13 +25,18 @@ pub struct Item {
     pub label: &'static str,
 }
 
-/// Index of the entry that opens the full player.
-pub const NOW_PLAYING: usize = 2;
-/// Index of the entry that opens the Settings page.
-pub const SETTINGS: usize = 3;
+/// Indices of the entries in [`ITEMS`].
+pub const HOME: usize = 0;
+pub const SEARCH: usize = 1;
+pub const LIKED: usize = 2;
+/// Opens the full player.
+pub const NOW_PLAYING: usize = 3;
+pub const SETTINGS: usize = 4;
 
-pub const ITEMS: [Item; 4] = [
+pub const ITEMS: [Item; 5] = [
     Item { glyph: "H", label: "Home" },
+    // Neither font has a magnifier: `search_icon` draws it.
+    Item { glyph: "", label: "Search" },
     Item { glyph: "♥", label: "Liked songs" },
     Item { glyph: "♪", label: "Playing now" },
     Item { glyph: "⚙", label: "Settings" },
@@ -92,7 +97,12 @@ impl Sidebar {
             let icon = Rect::new(36.0, y + 16.0, 52.0, 52.0);
             let active = i == current;
             out.rect(icon, if active { t.accent } else { t.surface }, 16.0);
-            ui::text_centered(out, cx.m, icon, 30.0, if active { t.bg } else { t.text_dim }, item.glyph);
+            let fg = if active { t.bg } else { t.text_dim };
+            if i == SEARCH {
+                search_icon(out, icon, fg, if active { t.accent } else { t.surface });
+            } else {
+                ui::text_centered(out, cx.m, icon, 30.0, fg, item.glyph);
+            }
             if e > 0.02 {
                 out.text(112.0, y + 22.0, 34.0, t.text.mul_alpha(e), item.label);
             }
@@ -122,6 +132,17 @@ impl Sidebar {
             out.image(r, LOGO_ICON_KEY, 0.0);
         }
         out.set_alpha(1.0);
+    }
+}
+
+/// A magnifier out of rounded rects: a ring (`bg` punches the hole) and a diagonal handle of dots.
+fn search_icon(out: &mut DrawList, box_: Rect, fg: Color, bg: Color) {
+    let ring = Rect::new(box_.x + 13.0, box_.y + 13.0, 20.0, 20.0);
+    out.rect(ring, fg, 10.0);
+    out.rect(ring.inset(3.0), bg, 7.0);
+    for i in 0..5 {
+        let d = 16.5 + i as f32 * 1.8;
+        out.rect(Rect::new(ring.x + d, ring.y + d, 4.0, 4.0), fg, 2.0);
     }
 }
 

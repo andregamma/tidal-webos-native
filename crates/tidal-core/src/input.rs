@@ -13,10 +13,18 @@ pub enum Key {
     Prev,
     /// Open Settings on the audio-quality field (keyboard `Q`, webOS remote's green button).
     Quality,
+    /// A character typed on a physical keyboard, only sent while `App::wants_text`.
+    Char(char),
+    /// Backspace while `App::wants_text` (elsewhere it is Back).
+    Erase,
 }
 
 impl Key {
+    /// A scripted key (`--keys=`). `char-x` types `x`.
     pub fn parse(s: &str) -> Option<Key> {
+        if let Some(c) = s.trim().strip_prefix("char-") {
+            return c.chars().next().map(Key::Char);
+        }
         Some(match s.trim().to_ascii_lowercase().as_str() {
             "up" => Key::Up,
             "down" => Key::Down,
