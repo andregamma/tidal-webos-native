@@ -31,6 +31,7 @@ libraries; the desktop SDL build is the primary development target and the webOS
 make sim          # simulator; restores the saved session or signs in, F3 = fps HUD
 make check        # cargo test --workspace + cargo clippy --workspace --all-targets
 make shots        # headless screenshot of the empty layout (needs xvfb + Mesa llvmpipe)
+make shots-live   # README screenshots from the signed-in app (needs a display + saved session)
 make relay-test   # relay unit tests (host)
 make relay-check  # relay type-check for wasm32-unknown-unknown
 ```

@@ -48,7 +48,8 @@ the single `Collection` screen (album/playlist/mix).
    still only toast, since there is no artist page.
 6. `LyricsResponse` (0.7.0) has `subtitles` (timed LRC) and `lyrics` (plain text), both optional.
    The backend parses `subtitles` first and falls back to `lyrics`; 0.5.0 exposed only `lyrics`, so
-   synced lyrics rarely showed up before the upgrade.
+   synced lyrics rarely showed up before the upgrade. Seen working on the desktop with the real service
+   (2026-12-27): the player follows the timed lines.
 7. TLS: `reqwest 0.13` default features ⇒ rustls + **aws-lc-rs** (C build). It compiles
    natively here. Cross-compiling to the webOS ARM target is **not tested** and is the
    main M4 risk. The crate is edition 2024 (Rust ≥ 1.85; our lockfile needs ≥ 1.88).
