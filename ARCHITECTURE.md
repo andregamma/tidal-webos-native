@@ -155,4 +155,12 @@ white/lossless, amber/max); the device format is only logged (`audio: device ope
 
 ## 7. Testing
 * `cargo test --workspace`: navigation, text fitting, headless frame + route flow.
-* Visual: `--screenshot` (xvfb + Mesa llvmpipe works; see `make shots`).
+* Visual, without an account: `--screen=` draws one route and skips the boot, so the image is the empty
+  layout (no content, no covers). `make shots` does it for Home on a headless Linux box (xvfb + Mesa llvmpipe).
+  ```
+  cargo run -p tidal-sdl -- --screen=home --keys=down,right,ok --screenshot=out.png
+  ```
+* Visual, signed in: `make shots-live` rebuilds the README images (`docs/home.png`, `artist.png`, `player.png`)
+  with the saved session, in English and without sound. It leaves the saved session and settings untouched.
+  `SHOT_ARTIST=<id>` picks another artist.
+* `assets/theme.json` reloads live while the simulator runs.

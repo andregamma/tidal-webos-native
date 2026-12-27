@@ -20,5 +20,7 @@ check:          ## tests + lints (headless, no GPU needed for tidal-core)
 shots:          ## headless screenshot of the empty Home layout (needs xvfb)
 	mkdir -p shots
 	LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a -s "-screen 0 1920x1080x24" cargo run -q -p tidal-sdl -- --screen=home --screenshot=shots/home.png
-.PHONY: sim sim-4k check shots relay-test relay-check
+shots-live:     ## README screenshots from the signed-in app into docs/ (needs a display and a saved session)
+	bash ci/live-shots.sh
+.PHONY: sim sim-4k check shots shots-live relay-test relay-check
 # TODO(M4): `tv` / `ipk` targets using the webOS NDK. See ARCHITECTURE.md §6.
