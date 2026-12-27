@@ -29,8 +29,8 @@ cross-compiles and links for `armv7-unknown-linux-gnueabi` (see "Build status").
 ## Get an .ipk
 **Release** (simplest): download `tidal-webos.ipk` from the
 [latest release](https://github.com/andregamma/tidal-webos-native/releases/latest).
-**GitHub Actions** (a build of any commit on `main`): open a run of *Actions -> webOS build* and download the
-`tidal-webos-ipk` artifact (needs a GitHub login). It contains the real Tidal backend (`tidlers`); the TLS/C
+**GitHub Actions** (a test build without a release; needs write access to the repo): *Actions -> webOS build ->
+Run workflow*, then download the `tidal-webos-ipk` artifact. Pushes to `main` do not build; only `v*` tags do. It contains the real Tidal backend (`tidlers`); the TLS/C
 dependencies (`aws-lc`) are the risky part of the cross-build.
 **Locally** (Linux x86_64 or arm64 with cmake, ninja, python3, Rust + the `armv7-unknown-linux-gnueabi` target):
 ```
